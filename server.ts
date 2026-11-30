@@ -1,8 +1,7 @@
 import express from "express";
 import path from "path";
-import { createServer as createViteServer } from "vite";
 import dotenv from "dotenv";
-import { generatePortfolioKnowledgeResponse } from "./src/utils/portfolioKnowledgeEngine.js";
+import { generatePortfolioKnowledgeResponse } from "./src/utils/portfolioKnowledgeEngine.ts";
 
 dotenv.config();
 
@@ -27,7 +26,7 @@ async function getGeminiClient() {
   return aiClient;
 }
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 
 const SYSTEM_INSTRUCTION = `You are the dedicated AI Engineering Assistant for Vignesh K N's technical portfolio.
 Your EXCLUSIVE objective is to assist visitors with questions strictly concerning Vignesh K N, his verified projects, system architectures, engineering background, technical skills, and credentials.
@@ -77,6 +76,71 @@ async function startServer() {
     res.json({ status: "ok", timestamp: new Date().toISOString() });
   });
 
+  // The Garage — Visitor Counter & Quarter-Mile Leaderboard Store (with validation & rate limiting)
+  let visitorCount = 1428;
+  const leaderboardEntries: Array<{
+    id: string;
+    driver: string;
+    etSeconds: number;
+    trapSpeedKmh: number;
+    reactionMs: number;
+    createdAt: string;
+  }> = [
+    { id: "ghost-01", driver: "THE GHOST (JESKO ATTACK)", etSeconds: 8.68, trapSpeedKmh: 268.4, reactionMs: 142, createdAt: "2025-12-01T00:00:00.000Z" },
+    { id: "vkn-02", driver: "VKN // ARCHITECT", etSeconds: 8.84, trapSpeedKmh: 261.2, reactionMs: 158, createdAt: "2025-12-02T00:00:00.000Z" },
+    { id: "shadow-03", driver: "YOUR SHADOW (BASELINE)", etSeconds: 9.12, trapSpeedKmh: 254.0, reactionMs: 185, createdAt: "2025-12-03T00:00:00.000Z" },
+  ];
+  const rateLimitMap = new Map<string, number>();
+
+  app.get("/api/visitor-count", (_req, res) => {
+    res.json({ count: visitorCount });
+  });
+
+  app.post("/api/visitor-count", (req, res) => {
+    const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "local");
+    const now = Date.now();
+    const lastHit = rateLimitMap.get(`visit:${ip}`) || 0;
+    if (now - lastHit > 5000) {
+      visitorCount += 1;
+      rateLimitMap.set(`visit:${ip}`, now);
+    }
+    res.json({ count: visitorCount });
+  });
+
+  app.get("/api/leaderboard", (_req, res) => {
+    const sorted = [...leaderboardEntries].sort((a, b) => a.etSeconds - b.etSeconds).slice(0, 20);
+    res.json({ entries: sorted });
+  });
+
+  app.post("/api/leaderboard", (req, res) => {
+    const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "local");
+    const now = Date.now();
+    const lastSubmit = rateLimitMap.get(`lb:${ip}`) || 0;
+    if (now - lastSubmit < 3000) {
+      return res.status(429).json({ error: "Rate limit exceeded. Wait 3 seconds between runs." });
+    }
+    const { driver, etSeconds, trapSpeedKmh, reactionMs } = req.body || {};
+    const cleanDriver = String(driver || "ANONYMOUS DRIVER").trim().slice(0, 28).toUpperCase();
+    const numEt = Number(etSeconds);
+    const numTrap = Number(trapSpeedKmh);
+    const numRt = Number(reactionMs);
+    if (!Number.isFinite(numEt) || numEt < 7.5 || numEt > 30) {
+      return res.status(400).json({ error: "Invalid elapsed time (must be between 7.5s and 30.0s)." });
+    }
+    rateLimitMap.set(`lb:${ip}`, now);
+    const entry = {
+      id: `run-${now}`,
+      driver: cleanDriver || "ANONYMOUS DRIVER",
+      etSeconds: Number(numEt.toFixed(3)),
+      trapSpeedKmh: Number.isFinite(numTrap) ? Number(numTrap.toFixed(1)) : 250.0,
+      reactionMs: Number.isFinite(numRt) ? Math.round(numRt) : 180,
+      createdAt: new Date(now).toISOString(),
+    };
+    leaderboardEntries.push(entry);
+    const sorted = [...leaderboardEntries].sort((a, b) => a.etSeconds - b.etSeconds).slice(0, 20);
+    res.status(201).json({ entry, entries: sorted });
+  });
+
   // Automated AI Trends API Route (Cached & Sourced)
   let cachedTrends: any = null;
   let cachedTrendsExpiry = 0;
@@ -86,7 +150,7 @@ async function startServer() {
       return res.json(cachedTrends);
     }
     try {
-      const { CURATED_AI_TRENDS } = await import("./src/data/aiTrends");
+      const { CURATED_AI_TRENDS } = await import("./src/data/aiTrends.ts");
       cachedTrends = {
         updatedAt: new Date().toISOString(),
         trends: CURATED_AI_TRENDS,
@@ -390,8 +454,9 @@ async function startServer() {
 
   // Vite middleware setup
   if (process.env.NODE_ENV !== "production") {
+    const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, hmr: false },
       appType: "spa",
     });
     app.use(vite.middlewares);

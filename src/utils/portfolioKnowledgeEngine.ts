@@ -1,5 +1,5 @@
-import { RESUME_DATA, EXPERIENCES } from '../data/portfolioData';
-import { ProjectItem } from '../types';
+import { RESUME_DATA, EXPERIENCES } from '../data/portfolioData.ts';
+import type { ProjectItem } from '../types.ts';
 
 /**
  * Resilient Portfolio Knowledge Engine

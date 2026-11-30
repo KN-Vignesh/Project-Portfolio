@@ -4,254 +4,377 @@
 
 @layer base {
   :root {
-    /* Primary & Alternate Backgrounds */
-    --bg-primary: #08090B;
-    --bg-elevated: #0D0F13;
-    --surface: #101216;
-    --surface-hover: #15181D;
-    --surface-active: #1A1E25;
+    /* Core Palette — The Garage (No orange, blue, or red) */
+    --garage-black: #070605;
+    --garage-surface: #121014;
+    --garage-raised: #1A161D;
+    --garage-ivory: #EDE6D8;
+    --garage-muted: #9A9384;
+    --garage-gold: #B8962E;
+    --garage-uv-amethyst: #5B2A86;
+    --garage-lilac-glow: #B79CFF;
+    --garage-neon-violet: #7B2FFF;
 
-    /* Typography Colors (WCAG AA/AAA Contrast Verified) */
-    --text-primary: #F4F4F6;
-    --text-secondary: #D1D5DB;
-    --text-muted: #8B8F98;
+    /* Semantic aliases */
+    --bg-primary: #070605;
+    --bg-surface: #121014;
+    --bg-raised: #1A161D;
+    --text-primary: #EDE6D8;
+    --text-muted: #9A9384;
+    --accent-gold: #B8962E;
+    --accent-uv: #5B2A86;
+    --accent-lilac: #B79CFF;
+    --accent-violet: #7B2FFF;
 
-    /* Restrained Accent & Semantic Tokens */
-    --accent: #7CFF6B;
-    --accent-subtle: rgba(124, 255, 107, 0.12);
-    --accent-secondary: #6EA8FE;
-    --warning: #FFB86B;
-    --danger: #FF6B6B;
+    /* Borders & Glows */
+    --border-gold-hairline: rgba(184, 150, 46, 0.28);
+    --border-gold-strong: rgba(184, 150, 46, 0.62);
+    --border-ivory-subtle: rgba(237, 230, 216, 0.1);
+    --glow-gold: 0 0 24px -4px rgba(184, 150, 46, 0.28);
+    --glow-uv: 0 0 32px -4px rgba(123, 47, 255, 0.42);
+    --glow-lilac: 0 0 22px -4px rgba(183, 156, 255, 0.35);
 
-    /* Hairline Borders & Focus Rings */
-    --border-subtle: rgba(255, 255, 255, 0.08);
-    --border-hover: rgba(124, 255, 107, 0.42);
-    --border-strong: #24272D;
+    /* Font stacks */
+    --font-display: 'Anton', 'Bebas Neue', Impact, sans-serif;
+    --font-serif-italic: 'Cormorant Garamond', Georgia, serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
 
-    /* Ambient Glows & Glass Elevation */
-    --glow-accent: 0 0 28px -6px rgba(124, 255, 107, 0.16);
-    --glow-card-hover: 0 14px 36px -12px rgba(0, 0, 0, 0.65), 0 0 24px -8px rgba(124, 255, 107, 0.1);
-
-    /* Fluid Typography Scale via clamp() (375px → 1440px+) */
-    --text-xs: clamp(0.75rem, 0.72rem + 0.15vw, 0.8125rem);
-    --text-sm: clamp(0.84rem, 0.8rem + 0.2vw, 0.925rem);
-    --text-base: clamp(0.95rem, 0.91rem + 0.22vw, 1.0625rem);
-    --text-lg: clamp(1.075rem, 1.01rem + 0.32vw, 1.25rem);
-    --text-xl: clamp(1.25rem, 1.12rem + 0.6vw, 1.55rem);
-    --text-2xl: clamp(1.5rem, 1.3rem + 0.95vw, 2rem);
-    --text-3xl: clamp(1.85rem, 1.5rem + 1.6vw, 2.85rem);
-    --text-display: clamp(2.25rem, 1.75rem + 2.3vw, 3.75rem);
-
-    /* Fluid Section & Container Spacing */
-    --space-section-y: clamp(3.5rem, 6vw, 6.75rem);
-    --space-container-x: clamp(1rem, 4vw, 2.5rem);
-
-    /* Motion & Timing System (Section 7 Targets) */
-    --dur-button: 150ms;
-    --dur-card: 220ms;
-    --dur-header: 200ms;
-    --dur-accordion: 200ms;
-    --dur-route: 180ms;
-    --dur-reveal: 480ms;
-    --ease-swift: cubic-bezier(0.22, 1, 0.36, 1);
-    --ease-reveal: cubic-bezier(0.2, 0.7, 0.2, 1);
-    --ease-out-quart: cubic-bezier(0.16, 1, 0.3, 1);
+    /* Safe-area spacing & layout */
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+    --safe-left: env(safe-area-inset-left, 0px);
+    --safe-right: env(safe-area-inset-right, 0px);
+    --corner-sharp: 2px;
+    --touch-min: 44px;
   }
 
-  html {
-    scroll-behavior: smooth;
-    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-    background-color: var(--bg-primary);
-    color: var(--text-primary);
-    letter-spacing: -0.005em;
-    overflow-x: hidden;
+  * {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
   }
 
+  html,
   body {
-    overflow-x: hidden;
-    background-color: var(--bg-primary);
-    color: var(--text-primary);
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100dvh;
+    background-color: var(--garage-black);
+    color: var(--garage-ivory);
+    font-family: var(--font-sans);
+    overscroll-behavior: none;
+    overflow: hidden;
   }
 
-  h1, h2, h3, h4, .font-display {
-    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
-    letter-spacing: -0.022em;
-    text-wrap: balance;
+  #root {
+    width: 100%;
+    height: 100dvh;
+    overflow: hidden;
+    position: relative;
   }
 
-  code, pre, .font-mono {
-    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
-    font-variant-numeric: tabular-nums;
-  }
-
-  /* Accessible Keyboard Focus Indicator (WCAG 2.1 / 2.2 AA) */
   :focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 1px solid var(--garage-gold);
     outline-offset: 2px;
   }
 }
 
-/* Editorial Typographic Scale (Fluid clamp() Hierarchy) */
-.editorial-h1 {
-  font-size: var(--text-display);
-  line-height: 1.07;
-  letter-spacing: -0.025em;
-  text-wrap: balance;
+/* Typography Helper Classes */
+.font-garage-display {
+  font-family: var(--font-display);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  line-height: 0.96;
 }
 
-.editorial-h2 {
-  font-size: var(--text-3xl);
-  line-height: 1.08;
-  letter-spacing: -0.022em;
-  text-wrap: balance;
+.font-garage-serif {
+  font-family: var(--font-serif-italic);
+  font-style: italic;
 }
 
-.editorial-h3 {
-  font-size: var(--text-xl);
-  line-height: 1.22;
-  letter-spacing: -0.015em;
-  text-wrap: balance;
+.font-garage-mono {
+  font-family: var(--font-mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  font-variant-numeric: tabular-nums;
 }
 
-.fluid-body {
-  font-size: var(--text-base);
-  line-height: 1.65;
+.font-garage-sans {
+  font-family: var(--font-sans);
 }
 
-.fluid-small {
-  font-size: var(--text-xs);
-  line-height: 1.5;
+/* Safe-Area Container */
+.safe-viewport {
+  width: 100%;
+  height: 100dvh;
+  padding-top: max(0.75rem, var(--safe-top));
+  padding-bottom: max(0.75rem, var(--safe-bottom));
+  padding-left: max(0.875rem, var(--safe-left));
+  padding-right: max(0.875rem, var(--safe-right));
 }
 
-.section-fluid {
-  padding-top: var(--space-section-y);
-  padding-bottom: var(--space-section-y);
+/* Luxury Surface & Hairline Gold Framing */
+.garage-panel {
+  background-color: rgba(18, 16, 20, 0.94);
+  border: 1px solid var(--border-gold-hairline);
+  border-radius: var(--corner-sharp);
+  box-shadow: var(--glow-gold);
 }
 
-/* Dual-Layer Vertical Text Roll (Zern / Editorial Framer Pattern) */
-.swift-roll {
-  position: relative;
-  display: inline-flex;
-  overflow: hidden;
-  line-height: 1.25;
+.garage-panel-raised {
+  background-color: rgba(26, 22, 29, 0.96);
+  border: 1px solid var(--border-gold-hairline);
+  border-radius: var(--corner-sharp);
 }
 
-.swift-roll-primary,
-.swift-roll-secondary {
-  display: inline-block;
-  transition: transform 200ms var(--ease-swift), opacity 200ms var(--ease-swift);
+.gold-hairline-btn {
+  min-width: 44px;
+  min-height: 44px;
+  border: 1px solid var(--border-gold-hairline);
+  border-radius: var(--corner-sharp);
+  background-color: rgba(18, 16, 20, 0.88);
+  color: var(--garage-ivory);
+  transition: border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
+}
+
+.gold-hairline-btn:hover {
+  border-color: var(--garage-gold);
+  background-color: rgba(26, 22, 29, 0.96);
+  box-shadow: var(--glow-gold);
+}
+
+.gold-hairline-btn:active {
+  transform: scale(0.98);
+}
+
+/* Soft Nocturnal Vignette & Subtle Film Grain */
+.garage-vignette {
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse at 50% 50%,
+    transparent 42%,
+    rgba(7, 6, 5, 0.55) 78%,
+    rgba(7, 6, 5, 0.92) 100%
+  );
+}
+
+.garage-film-grain {
+  pointer-events: none;
+  opacity: 0.045;
+  background-image: radial-gradient(rgba(237, 230, 216, 0.45) 0.75px, transparent 0.75px),
+    radial-gradient(rgba(184, 150, 46, 0.35) 0.75px, #070605 0.75px);
+  background-size: 28px 28px;
+  background-position: 0 0, 14px 14px;
+}
+
+/* Custom Scrollbar for Overlays */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+::-webkit-scrollbar-track {
+  background: #070605;
+}
+::-webkit-scrollbar-thumb {
+  background: #B8962E;
+  border-radius: 1px;
+}
+
+/* ============================================================================
+ * Reference-Grade Nocturnal Film Presentation (Koenigsegg Jesko Attack)
+ * ========================================================================== */
+
+@media (pointer: fine) {
+  .jesko-cinema-root,
+  .jesko-cinema-root a,
+  .jesko-cinema-root button {
+    cursor: none;
+  }
+}
+
+.ref-cursor {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 120;
+  mix-blend-mode: difference;
+}
+
+.ref-cursor__dot,
+.ref-cursor__ring {
+  position: fixed;
+  top: 0;
+  left: 0;
+  transform: translate3d(-100px, -100px, 0);
+  pointer-events: none;
   will-change: transform;
 }
 
-.swift-roll-secondary {
+.ref-cursor__dot {
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  margin-top: -2px;
+  background: #ffffff;
+  border-radius: 50%;
+}
+
+.ref-cursor__ring {
+  width: 38px;
+  height: 38px;
+  margin-left: -19px;
+  margin-top: -19px;
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition:
+    width 0.35s cubic-bezier(0.16, 1, 0.3, 1),
+    height 0.35s cubic-bezier(0.16, 1, 0.3, 1),
+    margin 0.35s cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 0.3s ease,
+    background 0.3s ease;
+}
+
+.ref-cursor__label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+  color: #ffffff;
+  opacity: 0;
+  transform: scale(0.8);
+  transition: opacity 0.25s ease, transform 0.25s ease;
+  white-space: nowrap;
   position: absolute;
-  left: 0;
-  top: 0;
-  transform: translateY(110%);
+  left: calc(50% + 28px);
 }
 
-.group:hover .swift-roll-primary,
-.swift-roll-trigger:hover .swift-roll-primary,
-.group:focus-visible .swift-roll-primary {
-  transform: translateY(-110%);
+.ref-cursor.is-hover .ref-cursor__ring {
+  width: 70px;
+  height: 70px;
+  margin-left: -35px;
+  margin-top: -35px;
+  border-color: #ffffff;
 }
 
-.group:hover .swift-roll-secondary,
-.swift-roll-trigger:hover .swift-roll-secondary,
-.group:focus-visible .swift-roll-secondary {
-  transform: translateY(0%);
+.ref-cursor.is-hover .ref-cursor__label {
+  opacity: 1;
+  transform: scale(1);
 }
 
-/* Button Hover & Press (120–180ms target: 150ms) */
-.swift-spring-btn {
-  transition:
-    transform var(--dur-button) var(--ease-out-quart),
-    border-color var(--dur-button) ease,
-    background-color var(--dur-button) ease,
-    color var(--dur-button) ease,
-    box-shadow var(--dur-button) ease;
+.ref-cursor.is-drag .ref-cursor__ring {
+  width: 86px;
+  height: 86px;
+  margin-left: -43px;
+  margin-top: -43px;
+  border-style: dashed;
 }
 
-.swift-spring-btn:hover {
-  transform: translateY(-1px);
+@media (pointer: coarse) {
+  .ref-cursor {
+    display: none !important;
+  }
 }
 
-.swift-spring-btn:active {
-  transform: translateY(0px) scale(0.98);
+/* Borderless Editorial Text Shadows & Architectural Eyebrow Tag */
+:root {
+  --jesko-obsidian: #030405;
+  --jesko-chamber: #080B0F;
+  --jesko-vault: #10151B;
+  --jesko-graphite: #20262E;
+  --jesko-titanium: #AEB5BD;
+  --jesko-platinum: #E9ECEF;
+  --jesko-crimson: #B52B30;
 }
 
-/* Project Card & Glassmorphic Surface Hover (180–250ms target: 220ms) */
-.editorial-card {
+.jesko-text-shadow {
+  text-shadow: 0 2px 28px rgba(3, 4, 5, 0.95), 0 1px 3px rgba(3, 4, 5, 0.98);
+}
+
+.jesko-eyebrow-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: #E9ECEF;
+  background: rgba(16, 21, 27, 0.92);
+  border: 1px solid #20262E;
+  border-left: 2px solid #B52B30;
+  padding: 3px 10px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+  font-weight: 600;
+}
+
+/* Hold-to-Ignite Core (Static Precision Ring + Subtle Crimson Core) */
+.jesko-ignite-core {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #B52B30;
+  box-shadow: 0 0 16px rgba(181, 43, 48, 0.85);
+}
+
+/* Scroll Cue Line Sweep */
+@keyframes jeskoScrollLine {
+  0% {
+    transform: translateY(-100%);
+  }
+  50% {
+    transform: translateY(0%);
+  }
+  100% {
+    transform: translateY(100%);
+  }
+}
+
+.jesko-scroll-cue-line {
+  width: 1px;
+  height: 40px;
+  background: rgba(174, 181, 189, 0.22);
   position: relative;
-  background-color: rgba(16, 18, 22, 0.86);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid var(--border-subtle);
-  transition:
-    border-color var(--dur-card) var(--ease-swift),
-    transform var(--dur-card) var(--ease-swift),
-    background-color var(--dur-card) var(--ease-swift),
-    box-shadow var(--dur-card) var(--ease-swift);
-  isolation: isolate;
+  overflow: hidden;
 }
 
-.editorial-card:hover,
-.editorial-card:focus-within {
-  border-color: var(--border-hover);
-  background-color: rgba(18, 21, 27, 0.94);
-  transform: translateY(-2px);
-  box-shadow: var(--glow-card-hover);
+.jesko-scroll-cue-line::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: #B52B30;
+  animation: jeskoScrollLine 2.2s cubic-bezier(0.65, 0, 0.35, 1) infinite;
 }
 
-/* Subtle Card Preview Zoom */
-.card-preview-stage {
-  transition: transform var(--dur-card) var(--ease-swift), border-color var(--dur-card) var(--ease-swift);
+/* Hyperspace Chapter Warp Overlay */
+.jesko-warp-streaks {
+  background:
+    radial-gradient(ellipse at 50% 50%, transparent 0 32%, rgba(3, 4, 5, 0.88) 78%),
+    repeating-conic-gradient(
+      from 0deg at 50% 50%,
+      rgba(233, 236, 239, 0) 0deg 5deg,
+      rgba(233, 236, 239, 0.11) 5deg 5.3deg,
+      rgba(181, 43, 48, 0) 5.3deg 12deg,
+      rgba(181, 43, 48, 0.22) 12deg 12.3deg
+    );
 }
 
-.group:hover .card-preview-stage {
-  transform: scale(1.012);
-  border-color: rgba(124, 255, 107, 0.24);
+/* Perforated Quarter-Mile Timeslip (Opaque Architectural Surface — Zero WebGL Blur Stall) */
+.jesko-timeslip {
+  background:
+    radial-gradient(circle at 0 0, transparent 6px, rgba(8, 11, 15, 0.98) 6.5px) top left / 14px 14px repeat-x,
+    radial-gradient(circle at 0 100%, transparent 6px, rgba(8, 11, 15, 0.98) 6.5px) bottom left / 14px 14px repeat-x,
+    rgba(8, 11, 15, 0.98);
+  border-left: 1px solid #20262E;
+  border-right: 1px solid #20262E;
 }
 
-/* Technical Grid Background */
-.tech-grid {
-  background-size: 48px 48px;
-  background-image:
-    linear-gradient(to right, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+/* Architectural Vault Surface (Sharp 0-2px Corners, Zero Glass Slop) */
+.jesko-vault-panel {
+  background-color: rgba(8, 11, 15, 0.94);
+  border: 1px solid #20262E;
 }
 
-.tech-dots {
-  background-image: radial-gradient(rgba(139, 143, 152, 0.14) 1px, transparent 1px);
-  background-size: 24px 24px;
-}
 
-@media (prefers-reduced-motion: reduce) {
-  html {
-    scroll-behavior: auto;
-  }
-  .swift-roll-primary,
-  .swift-roll-secondary,
-  .swift-spring-btn,
-  .editorial-card,
-  .card-preview-stage {
-    transition: none !important;
-    transform: none !important;
-  }
-}
-
-/* Custom Technical Scrollbar */
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-::-webkit-scrollbar-track {
-  background: #08090B;
-}
-::-webkit-scrollbar-thumb {
-  background: #24272D;
-  border-radius: 3px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: #7CFF6B;
-}

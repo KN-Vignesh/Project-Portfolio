@@ -6,6 +6,7 @@ export interface GuardianConfig {
   projectOwner: string;
   projectRepository: string;
   projectBranch: string;
+  portfolioBaseBranch: string;
   fixturePath: string;
   expectedFixturePath: string;
   githubToken?: string;
