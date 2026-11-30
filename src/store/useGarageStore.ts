@@ -27,6 +27,7 @@ export type GarageSceneState =
   | 'resume-overlay';
 
 export type GarageLightMode = 'on' | 'off' | 'uv';
+export type GarageRoomState = 'garage-lights-on' | 'garage-lights-off' | 'garage-uv';
 
 export interface CameraTargetPose {
   yaw: number;   // radians: 0 is facing the 6ft mirror, + is left (workstation), - is right (b-roll), Math.PI is 180 deg behind (Jesko)
@@ -41,12 +42,13 @@ export function getCameraPoseForState(state: GarageSceneState): CameraTargetPose
   switch (state) {
     case 'workstation':
     case 'case-study':
-      return { yaw: 0.58, pitch: -0.05, fov: 46 };
+      return { yaw: 0.16, pitch: -0.05, fov: 46 };
     case 'notebook':
-      return { yaw: 0.42, pitch: -0.16, fov: 44 };
+      return { yaw: 0.1, pitch: -0.16, fov: 44 };
     case 'b-roll':
-      return { yaw: -0.58, pitch: 0.02, fov: 46 };
+      return { yaw: -0.62, pitch: 0.02, fov: 46 };
     case 'key-transition':
+      return { yaw: Math.PI, pitch: -0.21, fov: 42 };
     case 'jesko-reveal':
     case 'jesko-chapter-1':
     case 'jesko-chapter-2':
@@ -63,7 +65,7 @@ export function getCameraPoseForState(state: GarageSceneState): CameraTargetPose
     case 'garage-uv':
     case 'garage-lights-on':
     default:
-      return { yaw: 0, pitch: 0, fov: 52 };
+      return { yaw: 0.12, pitch: -0.04, fov: 58 };
   }
 }
 
@@ -72,7 +74,7 @@ export function getCameraPoseForState(state: GarageSceneState): CameraTargetPose
  * garage-lights-on -> garage-lights-off -> garage-uv -> garage-lights-on
  */
 export function getNextLightingState(current: GarageSceneState): {
-  nextState: GarageSceneState;
+  nextState: GarageRoomState;
   nextLightMode: GarageLightMode;
 } {
   if (current === 'garage-lights-on') {
@@ -87,7 +89,7 @@ export function getNextLightingState(current: GarageSceneState): {
 /**
  * Pure helper determining whether a state is one of the open first-person garage room states
  */
-export function isGarageRoomState(state: GarageSceneState): boolean {
+export function isGarageRoomState(state: GarageSceneState): state is GarageRoomState {
   return (
     state === 'garage-lights-on' ||
     state === 'garage-lights-off' ||
@@ -97,8 +99,9 @@ export function isGarageRoomState(state: GarageSceneState): boolean {
 
 export interface GarageStore {
   sceneState: GarageSceneState;
-  lastGarageLightState: 'garage-lights-on' | 'garage-lights-off' | 'garage-uv';
+  lastGarageLightState: GarageRoomState;
   lightMode: GarageLightMode;
+  uvClueRevealed: boolean;
   quality: QualityTier;
   isSoftwareGl: boolean;
   soundEnabled: boolean;
@@ -118,7 +121,9 @@ export interface GarageStore {
   setLoadProgress: (progress: number) => void;
   enterGarage: (withSound: boolean) => void;
   setSceneState: (next: GarageSceneState) => void;
+  setLightMode: (mode: GarageLightMode) => void;
   cycleLights: () => GarageLightMode;
+  revealUvClue: () => void;
   returnToGarage: () => void;
   setQuality: (tier: QualityTier) => void;
   cycleQuality: () => QualityTier;
@@ -127,6 +132,7 @@ export interface GarageStore {
   setMenuOpen: (open: boolean) => void;
   setResumeOpen: (open: boolean) => void;
   openCaseStudy: (slug: string) => void;
+  setActiveCaseStudy: (slug: string) => void;
   setActiveTimelineDot: (id: number) => void;
   setActiveBRoll: (id: string) => void;
   setActiveJeskoChapter: (chapterIndex: number) => void;
@@ -152,10 +158,10 @@ function getInitialSceneState(): GarageSceneState {
       return `jesko-chapter-${ch}` as GarageSceneState;
     }
     if (params.get('autostart') === '1' || params.get('skipPreloader') === '1') {
-      return 'jesko-reveal';
+      return 'garage-lights-on';
     }
   }
-  return 'jesko-reveal';
+  return 'garage-lights-on';
 }
 
 function getInitialJeskoChapter(): number {
@@ -173,9 +179,10 @@ export const useGarageStore = create<GarageStore>((set, get) => ({
   sceneState: getInitialSceneState(),
   lastGarageLightState: 'garage-lights-on',
   lightMode: 'on',
+  uvClueRevealed: false,
   quality: initialPerf.recommendedTier,
   isSoftwareGl: initialPerf.isSoftwareGl,
-  soundEnabled: true,
+  soundEnabled: false,
   audioUnlocked: false,
   loadProgress: 0,
   menuOpen: false,
@@ -196,6 +203,7 @@ export const useGarageStore = create<GarageStore>((set, get) => ({
       sceneState: 'garage-lights-on',
       lastGarageLightState: 'garage-lights-on',
       lightMode: 'on',
+      uvClueRevealed: false,
       soundEnabled: withSound,
       audioUnlocked: true,
       loadProgress: 100,
@@ -226,6 +234,7 @@ export const useGarageStore = create<GarageStore>((set, get) => ({
         sceneState: next,
         lastGarageLightState: updatedLightState,
         lightMode: updatedLightMode,
+        uvClueRevealed: updatedLightMode === 'uv' ? state.uvClueRevealed : false,
         menuOpen: false,
         resumeOpen: false,
         cameraYawOffset: 0,
@@ -233,18 +242,25 @@ export const useGarageStore = create<GarageStore>((set, get) => ({
       };
     }),
 
+  setLightMode: (mode) =>
+    set((state) => {
+      const nextState: GarageRoomState = mode === 'on' ? 'garage-lights-on' : mode === 'off' ? 'garage-lights-off' : 'garage-uv';
+      return {
+        sceneState: isGarageRoomState(state.sceneState) ? nextState : state.sceneState,
+        lastGarageLightState: nextState,
+        lightMode: mode,
+        uvClueRevealed: mode === 'uv' ? state.uvClueRevealed : false,
+      };
+    }),
+
   cycleLights: () => {
-    const current = get().sceneState;
-    const baseState = isGarageRoomState(current) ? current : get().lastGarageLightState;
-    const { nextState, nextLightMode } = getNextLightingState(baseState);
-    set({
-      sceneState: nextState,
-      lastGarageLightState: nextState as 'garage-lights-on' | 'garage-lights-off' | 'garage-uv',
-      lightMode: nextLightMode,
-      cameraYawOffset: 0,
-      cameraPitchOffset: 0,
-    });
+    const { nextLightMode } = getNextLightingState(get().lastGarageLightState);
+    get().setLightMode(nextLightMode);
     return nextLightMode;
+  },
+
+  revealUvClue: () => {
+    if (get().sceneState === 'garage-uv') set({ uvClueRevealed: true });
   },
 
   returnToGarage: () =>
@@ -284,6 +300,8 @@ export const useGarageStore = create<GarageStore>((set, get) => ({
       sceneState: 'case-study',
       menuOpen: false,
     }),
+
+  setActiveCaseStudy: (slug) => set({ activeCaseStudySlug: slug }),
 
   setActiveTimelineDot: (id) => set({ activeTimelineDotId: id }),
 

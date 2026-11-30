@@ -17,6 +17,26 @@
 
 ---
 
+## Garage asset credits
+
+The garage uses these locally hosted 1K glTF models and textures from Poly Haven, released under [CC0](https://polyhaven.com/license):
+
+- [Metal Office Desk](https://polyhaven.com/a/metal_office_desk) by Ulan Cabanilla.
+- [Wooden Bookshelf Worn](https://polyhaven.com/a/wooden_bookshelf_worn) by Ulan Cabanilla.
+- [Desk Lamp Arm 01](https://polyhaven.com/a/desk_lamp_arm_01) by Yann Kervran and Kuutti Siitonen.
+
+The remaining workstation is an original procedural model. The existing Jesko model and associated vehicle assets do not yet have documented provenance or reuse rights; verify these before publishing or replace them with assets whose rights are established.
+
+### Garage interaction and lighting
+
+The room is intentionally dark outside the pointer-directed lamp beam. Only the monitor and a small, short-range desk light remain visible away from the beam; the lamp casts room shadows in High graphics mode. Lights-out disables the warm beam, while UV uses the same aim target to reveal the mirror clue. These settings are visually calibrated approximations, not recovered parameters from a reference site.
+
+The original procedural room details include populated shelves, marked-up papers, desk equipment, storage, cables, and a textured wall stencil. Open **Notebook** to read the existing 16-entry timeline as a two-page field journal; numbered entries and Previous/Next controls select a story. On narrow screens the notebook stacks its pages and uses a touch-sized entry grid. Escape or Close notebook returns to the room, preserving its light mode.
+
+Work, Notebook, and B-roll share the room's warm, minimal controls and identify the active station in the dock. Changing Lights or UV updates the room without closing the station or resetting its selection. Case studies have Previous/Next controls; Back to work or Escape keeps the selected project, while a second Escape returns to the room. Escape closes an open resume or menu first. Station headings receive keyboard focus on entry and the dock regains focus on return. On mobile, selecting a new notebook or archive item brings its story into focus.
+
+---
+
 ## Project Registry
 
 Project metadata is loaded at runtime from the authoritative [Projects repository](https://github.com/KN-Vignesh/Projects/blob/main/portfolio/projects.json), with a verified local registry fallback (`/projects.json`) if the remote raw endpoint is unreachable.

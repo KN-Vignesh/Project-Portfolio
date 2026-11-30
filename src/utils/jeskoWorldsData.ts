@@ -68,6 +68,18 @@ export function focalLengthToVerticalFov(focalLengthMm: number): number {
   return Number(((rad * 180) / Math.PI).toFixed(2));
 }
 
+export function getAwakeningFraming(aspect: number, baseFov: number): {
+  fov: number;
+  distanceScale: number;
+} {
+  const safeAspect = Math.max(0.25, aspect);
+  const desiredHorizontalHalf = Math.tan((40 * Math.PI) / 360);
+  const neededFov = (2 * Math.atan(desiredHorizontalHalf / safeAspect) * 180) / Math.PI;
+  const fov = Math.max(baseFov, Math.min(44, neededFov));
+  const actualHorizontalHalf = safeAspect * Math.tan((fov * Math.PI) / 360);
+  return { fov, distanceScale: Math.max(1, desiredHorizontalHalf / actualHorizontalHalf) };
+}
+
 /**
  * PART 04 — THE EIGHT VIRTUAL CINEMATOGRAPHY PRESETS (CAMERA A – CAMERA H)
  * Calibrated against actual Jesko Attack model dimensions (4.626m length × 2.030m width × 1.210m height).
@@ -539,7 +551,7 @@ export const JESKO_EIGHT_WORLDS: JeskoWorldDefinition[] = [
     headlineCopy: 'THE LIMIT WAS NEVER THE DESTINATION.',
     secondaryCopy: 'BEYOND THE MACHINE · KOENIGSEGG JESKO ATTACK.',
     editorialParagraph:
-      'As the Obsidian Chamber dims to a single rear rim light and the curved LED taillights glow in symmetry, the Jesko Attack stands as a monument to mechanical courage. Replay the cinematic journey or step into The Garage engineering portfolio.',
+      'In the Obsidian Chamber, the Jesko Attack stands as a monument to mechanical courage. Replay the cinematic journey or step into The Garage engineering portfolio.',
     virtualSpace: 'obsidian-chamber',
     virtualSpaceLabel: 'SPACE A // THE OBSIDIAN CHAMBER — FINAL FRAME',
     defaultCamera: 'CAM_H',

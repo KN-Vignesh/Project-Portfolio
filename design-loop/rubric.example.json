@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "scene": "garage",
+  "items": [
+    {
+      "id": "garage-visual-example",
+      "dimension": "visual",
+      "element": "Replace with a locally inspected scene element",
+      "property": "Replace with an observed visual property",
+      "observation": {
+        "status": "unresolved",
+        "reason": "Record an authorized, directly observed value and its evidence before planning a change."
+      }
+    },
+    {
+      "id": "garage-sound-example",
+      "dimension": "sound",
+      "element": "Replace with a locally inspected sound event",
+      "property": "Replace with an observed trigger or timing",
+      "observation": {
+        "status": "unresolved",
+        "reason": "Record an authorized, directly observed value and its evidence before planning a change."
+      }
+    },
+    {
+      "id": "garage-camera-example",
+      "dimension": "camera",
+      "element": "Replace with a locally inspected camera",
+      "property": "Replace with an observed camera property",
+      "observation": {
+        "status": "unresolved",
+        "reason": "Record an authorized, directly observed value and its evidence before planning a change."
+      }
+    },
+    {
+      "id": "garage-lighting-example",
+      "dimension": "lighting",
+      "element": "Replace with a locally inspected light",
+      "property": "Replace with an observed lighting property",
+      "observation": {
+        "status": "unresolved",
+        "reason": "Record an authorized, directly observed value and its evidence before planning a change."
+      }
+    }
+  ]
+}

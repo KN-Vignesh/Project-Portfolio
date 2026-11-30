@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { lazy, Suspense, useEffect, useRef } from 'react';
 import { SITE_CONTENT } from '../content/content';
 import {
   useGarageStore,
@@ -6,41 +6,111 @@ import {
   GarageSceneState,
 } from '../store/useGarageStore';
 import { garageAudio } from '../utils/audio';
-import { JeskoExperience } from './JeskoExperience';
+import { FieldNotebook } from './FieldNotebook';
+const JeskoExperience = lazy(() =>
+  import('./JeskoExperience').then((module) => ({ default: module.JeskoExperience }))
+);
+
+class ShowcaseErrorBoundary extends React.Component<
+  { onReturn: () => void; children: React.ReactNode },
+  { failed: boolean }
+> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch(error: Error) {
+    console.error('Unable to open the car experience:', error);
+  }
+
+  render() {
+    if (this.state.failed) {
+      return (
+        <div role="alert" className="fixed inset-0 z-30 grid place-content-center gap-4 bg-[#070605] p-6 text-center">
+          <p>Unable to open the car experience. Check your connection and reload to try again.</p>
+          <button type="button" className="gold-hairline-btn px-4 py-2" onClick={this.props.onReturn}>Return to desk</button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 export const GlobalUI: React.FC = () => {
+  const menuRef = useRef<HTMLElement | null>(null);
+  const mainRef = useRef<HTMLElement | null>(null);
+  const dockRef = useRef<HTMLDivElement | null>(null);
   const sceneState = useGarageStore((s) => s.sceneState);
   const lightMode = useGarageStore((s) => s.lightMode);
+  const uvClueRevealed = useGarageStore((s) => s.uvClueRevealed);
+  const revealUvClue = useGarageStore((s) => s.revealUvClue);
   const quality = useGarageStore((s) => s.quality);
   const soundEnabled = useGarageStore((s) => s.soundEnabled);
   const menuOpen = useGarageStore((s) => s.menuOpen);
+  const resumeOpen = useGarageStore((s) => s.resumeOpen);
   const activeCaseStudySlug = useGarageStore((s) => s.activeCaseStudySlug);
-  const activeTimelineDotId = useGarageStore((s) => s.activeTimelineDotId);
   const activeBRollId = useGarageStore((s) => s.activeBRollId);
+  const activeTimelineDotId = useGarageStore((s) => s.activeTimelineDotId);
   const activeJeskoChapter = useGarageStore((s) => s.activeJeskoChapter);
   const gyroEnabled = useGarageStore((s) => s.gyroEnabled);
 
   const setSceneState = useGarageStore((s) => s.setSceneState);
   const cycleLights = useGarageStore((s) => s.cycleLights);
+  const setLightMode = useGarageStore((s) => s.setLightMode);
   const returnToGarage = useGarageStore((s) => s.returnToGarage);
   const cycleQuality = useGarageStore((s) => s.cycleQuality);
   const toggleSound = useGarageStore((s) => s.toggleSound);
   const setMenuOpen = useGarageStore((s) => s.setMenuOpen);
   const setResumeOpen = useGarageStore((s) => s.setResumeOpen);
   const openCaseStudy = useGarageStore((s) => s.openCaseStudy);
-  const setActiveTimelineDot = useGarageStore((s) => s.setActiveTimelineDot);
+  const setActiveCaseStudy = useGarageStore((s) => s.setActiveCaseStudy);
   const setActiveBRoll = useGarageStore((s) => s.setActiveBRoll);
+  const setActiveTimelineDot = useGarageStore((s) => s.setActiveTimelineDot);
   const setActiveJeskoChapter = useGarageStore((s) => s.setActiveJeskoChapter);
   const setGyroEnabled = useGarageStore((s) => s.setGyroEnabled);
   const setCameraLookOffset = useGarageStore((s) => s.setCameraLookOffset);
+  const previousView = useRef({ sceneState, activeCaseStudySlug });
+  const previousArchiveId = useRef(activeBRollId);
 
-  // Keyboard shortcuts (Esc to return to garage / close menu; 1-5 station shortcuts in garage)
+  useEffect(() => {
+    const previous = previousView.current;
+    previousView.current = { sceneState, activeCaseStudySlug };
+    if (previous.sceneState === sceneState &&
+      (sceneState !== 'case-study' || previous.activeCaseStudySlug === activeCaseStudySlug)) return;
+    const panel = mainRef.current?.querySelector<HTMLElement>('[data-garage-station]');
+    if (panel) {
+      panel.scrollTop = 0;
+      panel.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true });
+    } else if (isGarageRoomState(sceneState)) {
+      const station = previous.sceneState === 'case-study' ? 'workstation' : previous.sceneState;
+      dockRef.current?.querySelector<HTMLButtonElement>(`[data-station="${station}"]`)?.focus({ preventScroll: true });
+    }
+  }, [sceneState, activeCaseStudySlug]);
+
+  useEffect(() => {
+    if (previousArchiveId.current !== activeBRollId && sceneState === 'b-roll' &&
+      window.matchMedia('(max-width: 640px)').matches) {
+      mainRef.current?.querySelector<HTMLElement>('#garage-archive-story')?.focus();
+    }
+    previousArchiveId.current = activeBRollId;
+  }, [sceneState, activeBRollId]);
+
+  // Let the topmost overlay handle Escape without navigating the station underneath it.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (resumeOpen) return;
+      if (sceneState === 'jesko-reveal' || sceneState.startsWith('jesko-chapter-')) return;
       if (e.key === 'Escape') {
         if (menuOpen) {
           setMenuOpen(false);
           garageAudio.playTick();
+          return;
+        }
+        if (sceneState === 'case-study') {
+          garageAudio.playTick();
+          setSceneState('workstation');
           return;
         }
         if (!isGarageRoomState(sceneState)) {
@@ -48,23 +118,48 @@ export const GlobalUI: React.FC = () => {
           returnToGarage();
         }
       }
-      if (!menuOpen && isGarageRoomState(sceneState)) {
+      const target = e.target;
+      const editing = target instanceof HTMLElement && (target.isContentEditable || target.matches('input, textarea, select'));
+      if (!menuOpen && !editing && !e.ctrlKey && !e.metaKey && !e.altKey && isGarageRoomState(sceneState)) {
         if (e.key === '1') setSceneState('workstation');
         if (e.key === '2') setSceneState('notebook');
         if (e.key === '3') {
           const mode = cycleLights();
           garageAudio.playSwitchClick(mode);
         }
-        if (e.key === '4') {
-          garageAudio.playKeyFobChime();
-          setSceneState('jesko-reveal');
-        }
         if (e.key === '5') setSceneState('b-roll');
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [menuOpen, sceneState, setMenuOpen, returnToGarage, setSceneState, cycleLights]);
+  }, [menuOpen, resumeOpen, sceneState, setMenuOpen, returnToGarage, setSceneState, cycleLights]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const menu = menuRef.current;
+    const items = () => Array.from(menu?.querySelectorAll<HTMLElement>('button, a[href]') ?? []);
+    items()[0]?.focus();
+    const onTab = (event: KeyboardEvent) => {
+      if (event.key !== 'Tab') return;
+      const focusable = items();
+      if (!focusable.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    window.addEventListener('keydown', onTab);
+    return () => {
+      window.removeEventListener('keydown', onTab);
+      previousFocus?.focus();
+    };
+  }, [menuOpen]);
 
   // Mobile DeviceOrientation gyroscope handler (only active after user tap on GYRO button)
   useEffect(() => {
@@ -106,25 +201,40 @@ export const GlobalUI: React.FC = () => {
 
   const inGarageRoom = isGarageRoomState(sceneState);
   const isJeskoMode =
-    sceneState === 'key-transition' ||
     sceneState === 'jesko-reveal' ||
     sceneState.startsWith('jesko-chapter-');
 
   const activeCaseStudy =
     SITE_CONTENT.caseStudies.find((c) => c.slug === activeCaseStudySlug) ||
     SITE_CONTENT.caseStudies[0];
-  const activeDot =
-    SITE_CONTENT.timelineDots.find((d) => d.id === activeTimelineDotId) ||
-    SITE_CONTENT.timelineDots[0];
   const activeBRoll =
     SITE_CONTENT.bRollItems.find((b) => b.id === activeBRollId) ||
     SITE_CONTENT.bRollItems[0];
   const activeChapter =
     SITE_CONTENT.jeskoChapters.find((ch) => ch.index === activeJeskoChapter) ||
     SITE_CONTENT.jeskoChapters[0];
+  const projectIndex = SITE_CONTENT.caseStudies.indexOf(activeCaseStudy);
+  const selectedProject = activeCaseStudy;
+  const selectProject = (direction: number) => {
+    garageAudio.playTick();
+    const index = (projectIndex + direction + SITE_CONTENT.caseStudies.length) % SITE_CONTENT.caseStudies.length;
+    setActiveCaseStudy(SITE_CONTENT.caseStudies[index].slug);
+  };
+  const closeStation = () => {
+    garageAudio.playTick();
+    returnToGarage();
+  };
+  const notebookEntryIndex = SITE_CONTENT.timelineDots.findIndex((entry) => entry.id === activeTimelineDotId);
+  const notebookEntry = SITE_CONTENT.timelineDots[notebookEntryIndex];
 
   if (isJeskoMode) {
-    return <JeskoExperience onEnterEngineeringGarage={returnToGarage} />;
+    return (
+      <ShowcaseErrorBoundary onReturn={returnToGarage}>
+        <Suspense fallback={<div role="status" className="fixed inset-0 z-30 grid place-items-center bg-[#070605] text-[#EDE6D8]">Preparing the experience…</div>}>
+          <JeskoExperience onEnterEngineeringGarage={returnToGarage} />
+        </Suspense>
+      </ShowcaseErrorBoundary>
+    );
   }
 
   return (
@@ -141,12 +251,10 @@ export const GlobalUI: React.FC = () => {
               returnToGarage();
             }}
             aria-label="VKN Monogram — Return to Garage"
-            className="gold-hairline-btn px-3.5 py-2 font-garage-display text-xl tracking-widest text-[#EDE6D8] border-[#B8962E]/60 cursor-pointer flex items-center gap-2"
+            className="garage-brand cursor-pointer text-left"
           >
-            <span>{SITE_CONTENT.meta.monogram}</span>
-            <span className="hidden md:inline font-garage-mono text-[10px] text-[#B8962E] tracking-widest">
-              // GARAGE
-            </span>
+            <span>{SITE_CONTENT.meta.ownerName}</span>
+            <small>AI engineer · Bengaluru</small>
           </button>
 
           {!inGarageRoom && (
@@ -157,7 +265,7 @@ export const GlobalUI: React.FC = () => {
                 garageAudio.playTick();
                 returnToGarage();
               }}
-              className="gold-hairline-btn px-3.5 py-2 font-garage-mono text-xs text-[#B8962E] border-[#B8962E] cursor-pointer"
+              className="garage-nav-link cursor-pointer"
             >
               ← {SITE_CONTENT.ui.backToGarage}
             </button>
@@ -173,7 +281,7 @@ export const GlobalUI: React.FC = () => {
               garageAudio.playTick(1280);
               setResumeOpen(true);
             }}
-            className="gold-hairline-btn px-3 sm:px-3.5 py-2 font-garage-mono text-[11px] text-[#B8962E] border-[#B8962E]/70 bg-[#1A161D] cursor-pointer"
+            className="garage-nav-link garage-nav-resume cursor-pointer"
           >
             {SITE_CONTENT.ui.skipToResume}
           </button>
@@ -187,7 +295,8 @@ export const GlobalUI: React.FC = () => {
               if (next) garageAudio.playTick(980);
             }}
             aria-label="Toggle Sound"
-            className="gold-hairline-btn px-2.5 sm:px-3 py-2 font-garage-mono text-[10px] sm:text-[11px] text-[#EDE6D8] cursor-pointer hidden sm:inline-flex items-center justify-center"
+            aria-pressed={soundEnabled}
+            className="garage-nav-link garage-nav-sound cursor-pointer"
           >
             {soundEnabled ? SITE_CONTENT.ui.soundOn : SITE_CONTENT.ui.soundOff}
           </button>
@@ -201,19 +310,35 @@ export const GlobalUI: React.FC = () => {
               return nextQ;
             }}
             aria-label="Cycle Graphics Quality"
-            className="gold-hairline-btn px-2.5 sm:px-3 py-2 font-garage-mono text-[10px] sm:text-[11px] text-[#9A9384] hover:text-[#EDE6D8] cursor-pointer hidden md:inline-flex items-center justify-center"
+            className="garage-nav-link garage-nav-quality cursor-pointer"
           >
             {SITE_CONTENT.ui.qualityLabel}: {SITE_CONTENT.ui.qualityModes[quality]}
           </button>
 
           <button
             type="button"
+            className="garage-uv-toggle cursor-pointer"
+            aria-label="Toggle ultraviolet light"
+            aria-pressed={lightMode === 'uv'}
+            onClick={() => {
+              const next = lightMode === 'uv' ? 'on' : 'uv';
+              setLightMode(next);
+              garageAudio.playSwitchClick(next);
+            }}
+          >
+            UV
+          </button>
+
+          <button
+            type="button"
             data-testid="menu-toggle-btn"
+            aria-expanded={menuOpen}
+            aria-controls="garage-menu"
             onClick={() => {
               garageAudio.playTick(1100);
               setMenuOpen(!menuOpen);
             }}
-            className="gold-hairline-btn px-3.5 py-2 font-garage-mono text-xs text-[#EDE6D8] cursor-pointer"
+            className="garage-menu-toggle cursor-pointer"
           >
             {menuOpen ? SITE_CONTENT.ui.closeButton : SITE_CONTENT.ui.menuButton}
           </button>
@@ -221,66 +346,42 @@ export const GlobalUI: React.FC = () => {
       </header>
 
       {/* Center / Station Active Viewports */}
-      <main className="relative my-auto w-full flex-1 flex flex-col justify-between py-3 overflow-hidden">
+      <main ref={mainRef} className="relative my-auto w-full min-h-0 flex-1 flex flex-col justify-between py-3 overflow-hidden">
         {/* 1. Open Garage Room Hero Headline & UV Mirror Status */}
         {inGarageRoom && (
-          <div className="flex flex-col justify-between h-full">
-            <div className="max-w-xl">
-              <div className="inline-flex items-center gap-2 px-2.5 py-1 bg-[#121014]/90 border border-[#B8962E]/35 font-garage-mono text-[10px] text-[#B8962E] mb-2">
-                <span
-                  className={`w-1.5 h-1.5 rounded-full ${
-                    lightMode === 'uv'
-                      ? 'bg-[#7B2FFF]'
-                      : lightMode === 'on'
-                        ? 'bg-[#B8962E]'
-                        : 'bg-[#9A9384]'
-                  }`}
-                />
-                <span>{SITE_CONTENT.ui.lightingStatus[lightMode]}</span>
-              </div>
-              <h1 className="font-garage-display text-2xl sm:text-4xl md:text-5xl text-[#EDE6D8] tracking-wide">
-                {SITE_CONTENT.meta.heroHeadlineParts.name}{' '}
-                <span className="text-[#B8962E]">{SITE_CONTENT.meta.heroHeadlineParts.slash}</span>{' '}
-                {SITE_CONTENT.meta.heroHeadlineParts.role}{' '}
-                <span className="font-garage-serif italic font-normal text-[#B8962E]">
-                  {SITE_CONTENT.meta.heroHeadlineParts.serifEmphasis}
-                </span>
-              </h1>
-              <p className="text-xs sm:text-sm text-[#9A9384] max-w-md mt-1 hidden sm:block">
-                {SITE_CONTENT.meta.subHeadline}
-              </p>
+          <div className="garage-intro-layout">
+            <p className="garage-lamp-instruction">Move the light to explore <span>Drag to look around</span></p>
+            <div className="garage-intro">
+              <p className="garage-eyebrow">AI engineer &amp; builder</p>
+              <h1>Thoughtful systems.<br />Made to be useful.</h1>
+              <p className="garage-intro-copy">{SITE_CONTENT.meta.subHeadline}</p>
+              <button type="button" className="garage-text-action pointer-events-auto" onClick={() => setSceneState('workstation')}>
+                Explore selected work <span aria-hidden="true">↗</span>
+              </button>
             </div>
 
             {/* UV Blacklight Mirror Inscription Panel when lightMode === 'uv' */}
             {sceneState === 'garage-uv' && (
               <div
                 data-testid="uv-mirror-panel"
-                className="pointer-events-auto max-w-lg mx-auto my-auto p-4 sm:p-5 bg-[#121014]/95 border border-[#7B2FFF] shadow-[0_0_32px_rgba(123,47,255,0.38)] rounded-[2px]"
+                className="pointer-events-auto garage-uv-note"
               >
-                <div className="font-garage-mono text-[10px] text-[#B79CFF] mb-1">
-                  {SITE_CONTENT.uvMirror.header}
-                </div>
-                <div className="font-garage-serif italic text-xl sm:text-2xl text-[#EDE6D8] mb-3">
-                  &ldquo;{SITE_CONTENT.uvMirror.primaryQuote}&rdquo;
-                </div>
-                <ul className="space-y-1 font-garage-mono text-[10px] sm:text-[11px] text-[#B79CFF] mb-4">
-                  {SITE_CONTENT.uvMirror.annotations.map((line) => (
-                    <li key={line}>• {line}</li>
-                  ))}
-                </ul>
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[#7B2FFF]/40">
-                  <span className="font-garage-mono text-[10px] text-[#9A9384]">
-                    CODE: <strong className="text-[#B79CFF]">{SITE_CONTENT.uvMirror.secretCode}</strong>
-                  </span>
+                <p className="garage-eyebrow">Ultraviolet light</p>
+                <p className="garage-uv-copy">{uvClueRevealed ? 'There is something behind you.' : 'Explore the room with the light.'}</p>
+                <div>
                   <button
                     type="button"
                     onClick={() => {
-                      garageAudio.playKeyFobChime();
-                      setSceneState('jesko-reveal');
+                      if (uvClueRevealed) {
+                        garageAudio.playKeyFobChime();
+                        setSceneState('key-transition');
+                      } else {
+                        revealUvClue();
+                      }
                     }}
-                    className="gold-hairline-btn px-3 py-1.5 font-garage-mono text-[10px] border-[#B79CFF] text-[#B79CFF] cursor-pointer"
+                    className="garage-text-action cursor-pointer"
                   >
-                    {SITE_CONTENT.uvMirror.secretLinkLabel} →
+                    {uvClueRevealed ? 'Take the key' : 'Reveal the clue'} <span aria-hidden="true">↗</span>
                   </button>
                 </div>
               </div>
@@ -293,61 +394,45 @@ export const GlobalUI: React.FC = () => {
           <section
             aria-label="Workstation — 9 Production Case Studies"
             data-testid="station-workstation"
-            className="pointer-events-auto my-auto max-w-5xl w-full mx-auto garage-panel p-4 sm:p-6 max-h-[76dvh] overflow-y-auto"
+            data-garage-station
+            className="pointer-events-auto my-auto garage-panel garage-station garage-work-view"
           >
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#B8962E]/30 pb-3 mb-4">
+            <div className="garage-station-header">
               <div>
-                <span className="font-garage-mono text-[10px] text-[#B8962E]">
-                  {SITE_CONTENT.ui.hotspots.work.code} // LAMPLIGHT WORKSTATION
+                <span className="garage-section-label">
+                  Selected work
                 </span>
-                <h2 className="font-garage-display text-2xl sm:text-3xl text-[#EDE6D8]">
-                  PRODUCTION ENGINEERING CASE STUDIES (9)
+                <h2 tabIndex={-1} className="garage-section-title">
+                  Ideas, put to work.
                 </h2>
               </div>
-              <span className="font-garage-mono text-[10px] text-[#9A9384] px-2.5 py-1 border border-[#B8962E]/30">
-                {SITE_CONTENT.ui.phasePreviewBanner.badge}
-              </span>
+              <button type="button" className="garage-station-close" aria-label="Close selected work" title="Close selected work (Esc)" onClick={closeStation}>×</button>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              {SITE_CONTENT.caseStudies.map((cs) => (
-                <button
-                  key={cs.slug}
-                  type="button"
-                  data-testid={`case-card-${cs.slug}`}
-                  onClick={() => {
-                    garageAudio.playTick(1240);
-                    openCaseStudy(cs.slug);
-                  }}
-                  className="garage-panel-raised p-4 text-left hover:border-[#B8962E] transition-colors cursor-pointer flex flex-col justify-between"
-                >
-                  <div>
-                    <div className="flex items-center justify-between font-garage-mono text-[10px] text-[#9A9384] mb-1">
-                      <span>{cs.number} // {cs.category}</span>
-                      <span className="text-[#B8962E]">{cs.year}</span>
-                    </div>
-                    <h3 className="font-garage-sans font-semibold text-sm text-[#EDE6D8] mb-1.5">
-                      {cs.title}
-                    </h3>
-                    <p className="text-xs text-[#9A9384] line-clamp-2 mb-3">{cs.problem}</p>
-                  </div>
-                  <div>
-                    <div className="font-garage-mono text-xs text-[#B8962E] font-semibold mb-2">
-                      {cs.metric}
-                    </div>
-                    <div className="flex flex-wrap gap-1">
-                      {cs.stack.slice(0, 3).map((tech) => (
-                        <span
-                          key={tech}
-                          className="px-1.5 py-0.5 text-[10px] font-garage-mono bg-[#070605] border border-[#B8962E]/25 text-[#EDE6D8]"
-                        >
-                          {tech}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                </button>
-              ))}
+            <article className="garage-project-feature" aria-live="polite">
+              <p className="garage-project-category">{selectedProject.category} · {selectedProject.year}</p>
+              <h3>{selectedProject.title}</h3>
+              <p className="garage-project-description">{selectedProject.problem}</p>
+              <p className="garage-project-metric">{selectedProject.metric}</p>
+              <div className="garage-project-stack">{selectedProject.stack.slice(0, 4).map((technology) => <span key={technology}>{technology}</span>)}</div>
+              <button
+                type="button"
+                data-testid={`case-card-${selectedProject.slug}`}
+                onClick={() => {
+                  garageAudio.playTick(1240);
+                  openCaseStudy(selectedProject.slug);
+                }}
+                className="garage-text-action cursor-pointer"
+              >
+                Read case study <span aria-hidden="true">↗</span>
+              </button>
+            </article>
+            <div className="garage-project-controls">
+              <span className="garage-project-number">{String(projectIndex + 1).padStart(2, '0')} / {String(SITE_CONTENT.caseStudies.length).padStart(2, '0')}</span>
+              <div>
+                <button type="button" aria-label="Previous project" onClick={() => selectProject(-1)}>←</button>
+                <button type="button" aria-label="Next project" onClick={() => selectProject(1)}>→</button>
+              </div>
             </div>
           </section>
         )}
@@ -357,14 +442,15 @@ export const GlobalUI: React.FC = () => {
           <section
             aria-label={`Case Study — ${activeCaseStudy.title}`}
             data-testid="station-case-study"
-            className="pointer-events-auto my-auto max-w-4xl w-full mx-auto garage-panel p-4 sm:p-6 max-h-[76dvh] overflow-y-auto"
+            data-garage-station
+            className="pointer-events-auto my-auto garage-panel garage-station garage-detail-view"
           >
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#B8962E]/30 pb-3 mb-4">
+            <div className="garage-station-header">
               <div>
-                <span className="font-garage-mono text-[10px] text-[#B8962E]">
-                  CASE STUDY // {activeCaseStudy.number} · {activeCaseStudy.category}
+                <span className="garage-section-label">
+                  Case study · {activeCaseStudy.category}
                 </span>
-                <h2 className="font-garage-display text-2xl sm:text-4xl text-[#EDE6D8]">
+                <h2 tabIndex={-1} className="garage-section-title">
                   {activeCaseStudy.title}
                 </h2>
               </div>
@@ -374,48 +460,31 @@ export const GlobalUI: React.FC = () => {
                   garageAudio.playTick();
                   setSceneState('workstation');
                 }}
-                className="gold-hairline-btn px-3 py-2 font-garage-mono text-xs text-[#B8962E] cursor-pointer"
+                className="garage-text-action cursor-pointer"
               >
-                ← ALL 9 CASE STUDIES
+                ← Back to work
               </button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
-              <div className="garage-panel-raised p-3">
-                <div className="font-garage-mono text-[10px] text-[#9A9384]">PRIMARY METRIC</div>
-                <div className="font-garage-mono text-base text-[#B8962E] font-semibold mt-0.5">
-                  {activeCaseStudy.metric}
-                </div>
-              </div>
-              <div className="garage-panel-raised p-3 sm:col-span-2">
-                <div className="font-garage-mono text-[10px] text-[#9A9384] mb-1">STACK &amp; VERIFIED BENCHMARKS</div>
-                <div className="flex flex-wrap gap-1.5">
-                  {activeCaseStudy.stack.map((s) => (
-                    <span key={s} className="px-2 py-0.5 font-garage-mono text-[10px] bg-[#070605] border border-[#B8962E]/30 text-[#EDE6D8]">
-                      {s}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs sm:text-sm mb-4">
-              <div className="garage-panel-raised p-4">
-                <h3 className="font-garage-mono text-[11px] text-[#B8962E] mb-1">01 // PROBLEM</h3>
+            <p className="garage-detail-metric">{activeCaseStudy.metric}</p>
+            <div className="garage-project-stack">{activeCaseStudy.stack.map((technology) => <span key={technology}>{technology}</span>)}</div>
+            <div className="garage-detail-sections">
+              <div>
+                <h3>Challenge</h3>
                 <p className="text-[#EDE6D8]/90 leading-relaxed">{activeCaseStudy.body.problem}</p>
               </div>
-              <div className="garage-panel-raised p-4">
-                <h3 className="font-garage-mono text-[11px] text-[#B8962E] mb-1">02 // APPROACH</h3>
+              <div>
+                <h3>Approach</h3>
                 <p className="text-[#EDE6D8]/90 leading-relaxed">{activeCaseStudy.body.approach}</p>
               </div>
-              <div className="garage-panel-raised p-4">
-                <h3 className="font-garage-mono text-[11px] text-[#B8962E] mb-1">03 // ARCHITECTURE</h3>
-                <p className="text-[#EDE6D8]/90 leading-relaxed font-garage-mono text-[11px]">
+              <div>
+                <h3>Architecture</h3>
+                <p className="text-[#EDE6D8]/90 leading-relaxed">
                   {activeCaseStudy.body.architecture}
                 </p>
               </div>
-              <div className="garage-panel-raised p-4">
-                <h3 className="font-garage-mono text-[11px] text-[#B8962E] mb-1">04 // RESULTS &amp; LEARNED</h3>
+              <div>
+                <h3>Results &amp; lessons</h3>
                 <ul className="space-y-1 text-[#EDE6D8]/90 mb-2">
                   {activeCaseStudy.body.results.map((r) => (
                     <li key={r}>• {r}</li>
@@ -425,85 +494,33 @@ export const GlobalUI: React.FC = () => {
               </div>
             </div>
 
-            <pre className="p-3 bg-[#070605] border border-[#B8962E]/25 text-xs font-mono text-[#EDE6D8] overflow-x-auto">
+            <pre className="garage-code-sample">
               <code>{activeCaseStudy.body.codeSnippet}</code>
             </pre>
+            <div className="garage-project-controls">
+              <span className="garage-project-number">Case study {String(projectIndex + 1).padStart(2, '0')} / {String(SITE_CONTENT.caseStudies.length).padStart(2, '0')}</span>
+              <div>
+                <button type="button" aria-label="Previous case study" onClick={() => selectProject(-1)}>←</button>
+                <button type="button" aria-label="Next case study" onClick={() => selectProject(1)}>→</button>
+              </div>
+            </div>
           </section>
         )}
 
         {/* 4. Leather Notebook View (16 Connect-the-Dots Timeline) */}
         {sceneState === 'notebook' && (
-          <section
-            aria-label="Leather Notebook — 16-Dot Timeline"
-            data-testid="station-notebook"
-            className="pointer-events-auto my-auto max-w-4xl w-full mx-auto garage-panel p-4 sm:p-6 max-h-[76dvh] overflow-y-auto"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#B8962E]/30 pb-3 mb-4">
-              <div>
-                <span className="font-garage-mono text-[10px] text-[#B8962E]">
-                  {SITE_CONTENT.ui.hotspots.notebook.code} // CONNECT THE DOTS (16 MILESTONES)
-                </span>
-                <h2 className="font-garage-display text-2xl sm:text-3xl text-[#EDE6D8]">
-                  STITCHED LEATHER NOTEBOOK — LIFE &amp; ARCHITECTURE TIMELINE
-                </h2>
-              </div>
-              <span className="font-garage-mono text-xs text-[#B8962E]">
-                {activeDot.code} · {activeDot.year}
-              </span>
-            </div>
-
-            {/* Interactive 16-Dot Constellation Canvas */}
-            <div className="relative w-full h-48 sm:h-56 bg-[#070605] border border-[#B8962E]/30 mb-4 overflow-hidden">
-              <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 w-full h-full pointer-events-none">
-                <polyline
-                  fill="none"
-                  stroke="#B8962E"
-                  strokeWidth="0.35"
-                  strokeOpacity="0.55"
-                  points={SITE_CONTENT.timelineDots.map((d) => `${d.x},${d.y}`).join(' ')}
-                />
-              </svg>
-              {SITE_CONTENT.timelineDots.map((dot) => {
-                const isSelected = dot.id === activeDot.id;
-                return (
-                  <button
-                    key={dot.id}
-                    type="button"
-                    data-testid={`timeline-dot-${dot.id}`}
-                    onClick={() => {
-                      garageAudio.playTick(900 + dot.id * 35);
-                      setActiveTimelineDot(dot.id);
-                    }}
-                    aria-label={`${dot.year}: ${dot.title}`}
-                    style={{ left: `${dot.x}%`, top: `${dot.y}%` }}
-                    className="absolute -translate-x-1/2 -translate-y-1/2 w-11 h-11 flex items-center justify-center cursor-pointer group"
-                  >
-                    <span
-                      className={`w-3.5 h-3.5 rounded-full border transition-transform ${
-                        isSelected
-                          ? 'bg-[#B8962E] border-[#EDE6D8] scale-125 shadow-[0_0_12px_#B8962E]'
-                          : 'bg-[#121014] border-[#B8962E]/70 group-hover:scale-110'
-                      }`}
-                    />
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Active Timeline Dot Caption Bar */}
-            <div className="garage-panel-raised p-4">
-              <div className="flex items-center justify-between font-garage-mono text-xs text-[#B8962E] mb-1">
-                <span>{activeDot.code} // {activeDot.category.toUpperCase()}</span>
-                <span>{activeDot.year}</span>
-              </div>
-              <h3 className="font-garage-sans font-semibold text-base text-[#EDE6D8] mb-1">
-                {activeDot.title}
-              </h3>
-              <p className="text-xs sm:text-sm text-[#9A9384] leading-relaxed">
-                {activeDot.caption}
-              </p>
-            </div>
-          </section>
+          <FieldNotebook
+            entry={notebookEntry}
+            onSelect={(id) => {
+              setActiveTimelineDot(id);
+              garageAudio.playTick(700 + (id - 1) * 30);
+            }}
+            onClose={closeStation}
+            onResume={() => {
+              garageAudio.playTick();
+              setResumeOpen(true);
+            }}
+          />
         )}
 
         {/* 5. B-Roll Pinned Photo Wall View */}
@@ -511,59 +528,54 @@ export const GlobalUI: React.FC = () => {
           <section
             aria-label="B-Roll Photo Wall, Watch & Diary"
             data-testid="station-b-roll"
-            className="pointer-events-auto my-auto max-w-5xl w-full mx-auto garage-panel p-4 sm:p-6 max-h-[76dvh] overflow-y-auto"
+            data-garage-station
+            className="pointer-events-auto my-auto garage-panel garage-station garage-archive-view"
           >
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#B8962E]/30 pb-3 mb-4">
+            <div className="garage-station-header">
               <div>
-                <span className="font-garage-mono text-[10px] text-[#B8962E]">
-                  {SITE_CONTENT.ui.hotspots.broll.code} // PINNED POLAROIDS, CHRONOGRAPH &amp; DIARY
-                </span>
-                <h2 className="font-garage-display text-2xl sm:text-3xl text-[#EDE6D8]">
-                  B-ROLL ARCHIVE — AFTER-HOURS CRAFTSMANSHIP
+                <span className="garage-section-label">B-roll / Studio archive</span>
+                <h2 tabIndex={-1} className="garage-section-title">
+                  The things between projects.
                 </h2>
               </div>
-              <span className="font-garage-mono text-xs text-[#B8962E]">{activeBRoll.code}</span>
+              <button type="button" className="garage-station-close" aria-label="Close B-roll" title="Close B-roll (Esc)" onClick={closeStation}>×</button>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">
-              {SITE_CONTENT.bRollItems.map((item) => {
-                const selected = item.id === activeBRoll.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    data-testid={`broll-card-${item.id}`}
-                    onClick={() => {
-                      garageAudio.playTick(1050);
-                      setActiveBRoll(item.id);
-                    }}
-                    className={`garage-panel-raised p-4 text-left cursor-pointer transition-colors ${
-                      selected ? 'border-[#B8962E]' : 'hover:border-[#B8962E]/60'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between font-garage-mono text-[10px] text-[#B8962E] mb-1">
-                      <span>{item.code}</span>
-                      <span className="text-[#9A9384]">{item.artifactType.toUpperCase()}</span>
-                    </div>
-                    <h3 className="font-garage-sans font-semibold text-sm text-[#EDE6D8] mb-1">
-                      {item.title}
-                    </h3>
-                    <p className="text-xs text-[#9A9384] line-clamp-2">{item.caption}</p>
-                  </button>
-                );
-              })}
-            </div>
+            <div className="garage-archive-layout">
+              <nav aria-label="Archive items" className="garage-archive-list">
+                {SITE_CONTENT.bRollItems.map((item, index) => {
+                  const selected = item.id === activeBRoll.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      data-testid={`broll-card-${item.id}`}
+                      aria-pressed={selected}
+                      aria-controls="garage-archive-story"
+                      onClick={() => {
+                        garageAudio.playTick(1050);
+                        setActiveBRoll(item.id);
+                      }}
+                      className="garage-archive-item"
+                    >
+                      <span className="garage-archive-number">{String(index + 1).padStart(2, '0')}</span>
+                      <span><strong>{item.title}</strong><small>{item.artifactType}</small></span>
+                      <span aria-hidden="true">↗</span>
+                    </button>
+                  );
+                })}
+              </nav>
 
-            <div className="garage-panel-raised p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <div className="font-garage-mono text-[10px] text-[#B8962E]">
-                  {activeBRoll.date} · {activeBRoll.lensSpec}
-                </div>
-                <div className="font-garage-sans font-semibold text-base text-[#EDE6D8] mt-0.5">
-                  {activeBRoll.title} — <span className="text-[#9A9384] font-normal">{activeBRoll.subtitle}</span>
-                </div>
-                <p className="text-xs sm:text-sm text-[#EDE6D8]/90 mt-1">{activeBRoll.caption}</p>
-              </div>
+              <article id="garage-archive-story" tabIndex={-1} className="garage-archive-story" aria-live="polite" aria-atomic="true">
+                <span className="garage-project-category">{activeBRoll.code} / {activeBRoll.artifactType}</span>
+                <h3>{activeBRoll.title}</h3>
+                <p className="garage-archive-subtitle">{activeBRoll.subtitle}</p>
+                <p>{activeBRoll.caption}</p>
+                <dl>
+                  <div><dt>Recorded</dt><dd>{activeBRoll.date}</dd></div>
+                  <div><dt>Details</dt><dd>{activeBRoll.lensSpec}</dd></div>
+                </dl>
+              </article>
             </div>
           </section>
         )}
@@ -624,21 +636,20 @@ export const GlobalUI: React.FC = () => {
       </main>
 
       {/* Bottom Station Dock & Camera Controls Bar */}
-      <footer className="pointer-events-auto flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#B8962E]/25 z-30">
+      {sceneState !== 'key-transition' && <footer className="pointer-events-auto garage-footer z-30">
         {/* Direct Accessible Station Buttons (44x44px min touch targets) */}
-        <div className="flex items-center gap-1.5 overflow-x-auto max-w-full py-0.5">
+        <div ref={dockRef} role="navigation" aria-label="Garage stations" className="garage-footer-nav">
           <button
             type="button"
             data-testid="dock-workstation"
+            data-station="workstation"
+            aria-current={sceneState === 'workstation' || sceneState === 'case-study' ? 'page' : undefined}
+            title="Selected work (1 from the room)"
             onClick={() => {
               garageAudio.playTick();
               setSceneState('workstation');
             }}
-            className={`gold-hairline-btn shrink-0 whitespace-nowrap px-2.5 sm:px-3 py-2 font-garage-mono text-[10px] sm:text-[11px] cursor-pointer ${
-              sceneState === 'workstation' || sceneState === 'case-study'
-                ? 'border-[#B8962E] bg-[#B8962E]/20 text-[#B8962E]'
-                : ''
-            }`}
+            className="garage-footer-link cursor-pointer"
           >
             {SITE_CONTENT.ui.hotspots.work.label}
           </button>
@@ -646,13 +657,14 @@ export const GlobalUI: React.FC = () => {
           <button
             type="button"
             data-testid="dock-notebook"
+            data-station="notebook"
+            aria-current={sceneState === 'notebook' ? 'page' : undefined}
+            title="Field notebook (2 from the room)"
             onClick={() => {
               garageAudio.playTick();
               setSceneState('notebook');
             }}
-            className={`gold-hairline-btn shrink-0 whitespace-nowrap px-2.5 sm:px-3 py-2 font-garage-mono text-[10px] sm:text-[11px] cursor-pointer ${
-              sceneState === 'notebook' ? 'border-[#B8962E] bg-[#B8962E]/20 text-[#B8962E]' : ''
-            }`}
+            className="garage-footer-link cursor-pointer"
           >
             {SITE_CONTENT.ui.hotspots.notebook.label}
           </button>
@@ -660,45 +672,28 @@ export const GlobalUI: React.FC = () => {
           <button
             type="button"
             data-testid="dock-lights"
+            data-light-mode={lightMode}
+            title="Cycle room lighting: On → Off → UV"
             onClick={() => {
               const mode = cycleLights();
               garageAudio.playSwitchClick(mode);
             }}
-            className={`gold-hairline-btn shrink-0 whitespace-nowrap px-2.5 sm:px-3 py-2 font-garage-mono text-[10px] sm:text-[11px] cursor-pointer ${
-              lightMode === 'uv'
-                ? 'border-[#7B2FFF] text-[#B79CFF]'
-                : lightMode === 'off'
-                  ? 'border-[#9A9384] text-[#9A9384]'
-                  : 'border-[#B8962E]/60 text-[#EDE6D8]'
-            }`}
+            className="garage-footer-link cursor-pointer"
           >
-            {SITE_CONTENT.ui.hotspots.lights.label}: {lightMode.toUpperCase()}
-          </button>
-
-          <button
-            type="button"
-            data-testid="dock-key"
-            onClick={() => {
-              garageAudio.playKeyFobChime();
-              setSceneState('jesko-reveal');
-            }}
-            className={`gold-hairline-btn shrink-0 whitespace-nowrap px-2.5 sm:px-3 py-2 font-garage-mono text-[10px] sm:text-[11px] cursor-pointer ${
-              isJeskoMode ? 'border-[#B8962E] bg-[#B8962E]/25 text-[#B8962E]' : ''
-            }`}
-          >
-            {SITE_CONTENT.ui.hotspots.key.label} (180°)
+            <span aria-live="polite" aria-atomic="true">{SITE_CONTENT.ui.hotspots.lights.label}: {lightMode.toUpperCase()}</span>
           </button>
 
           <button
             type="button"
             data-testid="dock-broll"
+            data-station="b-roll"
+            aria-current={sceneState === 'b-roll' ? 'page' : undefined}
+            title="Studio archive (5 from the room)"
             onClick={() => {
               garageAudio.playTick();
               setSceneState('b-roll');
             }}
-            className={`gold-hairline-btn shrink-0 whitespace-nowrap px-2.5 sm:px-3 py-2 font-garage-mono text-[10px] sm:text-[11px] cursor-pointer ${
-              sceneState === 'b-roll' ? 'border-[#B8962E] bg-[#B8962E]/20 text-[#B8962E]' : ''
-            }`}
+            className="garage-footer-link cursor-pointer"
           >
             {SITE_CONTENT.ui.hotspots.broll.label}
           </button>
@@ -716,22 +711,24 @@ export const GlobalUI: React.FC = () => {
           >
             {gyroEnabled ? SITE_CONTENT.ui.gyroActive : SITE_CONTENT.ui.gyroEnable}
           </button>
-          <span className="hidden lg:inline font-garage-mono text-[10px] text-[#9A9384]">
-            {SITE_CONTENT.ui.dragHintDesktop}
+          <span className="hidden lg:inline garage-footer-hint">
+            {inGarageRoom ? 'Drag to look around' : sceneState === 'case-study' ? 'Esc / Back to work' : 'Esc / Back to garage'}
           </span>
         </div>
-      </footer>
+      </footer>}
 
       {/* Full-Screen Menu Overlay */}
       {menuOpen && (
         <nav
+          id="garage-menu"
+          ref={menuRef}
           aria-label="Full-Screen Garage Navigation"
           data-testid="fullscreen-menu"
-          className="pointer-events-auto fixed inset-0 z-40 bg-[#070605]/96 safe-viewport flex flex-col justify-between"
+          className="pointer-events-auto fixed inset-0 z-40 garage-menu safe-viewport flex flex-col justify-between"
         >
           <div className="flex items-center justify-between border-b border-[#B8962E]/30 pb-3">
-            <span className="font-garage-mono text-xs text-[#B8962E]">
-              NAVIGATION // THE GARAGE ({SITE_CONTENT.meta.ownerName})
+            <span className="garage-eyebrow">
+              {SITE_CONTENT.meta.ownerName} / INDEX
             </span>
             <button
               type="button"
@@ -746,7 +743,7 @@ export const GlobalUI: React.FC = () => {
             </button>
           </div>
 
-          <div className="my-auto max-w-3xl w-full mx-auto grid grid-cols-1 sm:grid-cols-2 gap-3 py-4">
+          <div className="garage-menu-list my-auto max-w-4xl w-full mx-auto py-4">
             {SITE_CONTENT.ui.menuItems.map((item) => (
               <button
                 key={item.id}
@@ -756,17 +753,20 @@ export const GlobalUI: React.FC = () => {
                   garageAudio.playTick(1180);
                   setSceneState(item.id as GarageSceneState);
                 }}
-                className="garage-panel-raised p-5 text-left hover:border-[#B8962E] transition-colors cursor-pointer group"
+                className="garage-menu-item text-left cursor-pointer group"
               >
-                <div className="font-garage-mono text-xs text-[#B8962E] mb-1">
-                  {item.number} // STATION
-                </div>
-                <div className="font-garage-display text-3xl text-[#EDE6D8] group-hover:text-[#B8962E] transition-colors">
-                  {item.label}
-                </div>
-                <div className="text-xs text-[#9A9384] mt-1">{item.subtitle}</div>
+                <span className="garage-menu-number">{item.number}</span>
+                <span className="garage-menu-name">{item.label}</span>
+                <span className="garage-menu-subtitle">{item.subtitle}</span>
+                <span aria-hidden="true" className="garage-menu-arrow">↗</span>
               </button>
             ))}
+            <a href={`mailto:${SITE_CONTENT.resume.email}`} className="garage-menu-item text-left">
+              <span className="garage-menu-number">06</span>
+              <span className="garage-menu-name">Contact</span>
+              <span className="garage-menu-subtitle">Start a conversation</span>
+              <span aria-hidden="true" className="garage-menu-arrow">↗</span>
+            </a>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#B8962E]/25 pt-3 font-garage-mono text-xs text-[#9A9384]">

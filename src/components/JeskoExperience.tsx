@@ -1,6 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useGarageStore } from '../store/useGarageStore';
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import {
+  createAsphaltTexture,
+  createCinematicComposer,
+  createStudioEnvironment,
+  createWetFloorReflector,
+  easePower2InOut,
+  getNocturnalHeroScale,
+  resizeWetFloorReflector,
+} from '../utils/nocturnalStage';
 import {
   JESKO_PAINT_PRESETS,
   JeskoFinishType,
@@ -27,6 +36,7 @@ import {
   JeskoLightPresetId,
   evaluateJeskoWorldForScroll,
   focalLengthToVerticalFov,
+  getAwakeningFraming,
 } from '../utils/jeskoWorldsData';
 import {
   DragRunState,
@@ -50,6 +60,21 @@ function getWorldScrollTarget(index: number): number {
 }
 
 const SHADOW_STORAGE_KEY = 'jesko_attack_best_quarter_mile_v1';
+
+const NOCTURNAL_BACKGROUND = 0x070809;
+const NOCTURNAL_FOG_DENSITY = 0.03;
+const PRE_IGNITION_ENV_INTENSITY = 0.004;
+const POST_IGNITION_ENV_GAIN = 1.05;
+const TORCH_PRE_IGNITION_INTENSITY = 520;
+const TORCH_POST_IGNITION_INTENSITY = 140;
+const IGNITION_RAMP_SECONDS = 2.6;
+// Hero shot measured on the URUS reference (camera 6.2,1.45,7.6 → target −0.6,0.5,0.4, 30° fov),
+// rotated into the Jesko's +Z-forward frame and scaled by the length ratio 4.626 / 5.112.
+const AWAKENING_HERO_SHOT = {
+  position: [-6.88, 1.31, 5.62] as [number, number, number],
+  target: [-0.36, 0.45, -0.54] as [number, number, number],
+  fov: 30,
+};
 
 function loadBestQuarterMileShadow(): LaneSplitTimes | null {
   try {
@@ -269,6 +294,9 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
   onEnterEngineeringGarage,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
+  const anatomyTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const hotspotCloseRef = useRef<HTMLButtonElement | null>(null);
+  const chapterTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   // Check URL query params for instant ignition (?ignite=1 or ?autostart=1)
   const initialAutoIgnite = useMemo(() => {
@@ -280,6 +308,7 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
   // Loading & Pre-Ignition State
   const [loadPct, setLoadPct] = useState<number>(14);
   const [modelReady, setModelReady] = useState<boolean>(false);
+  const [modelLoadFailed, setModelLoadFailed] = useState(false);
   const [ignited, setIgnited] = useState<boolean>(initialAutoIgnite);
   const [igniteHoldProgress, setIgniteHoldProgress] = useState<number>(initialAutoIgnite ? 1 : 0);
   const [isHoldingIgnite, setIsHoldingIgnite] = useState<boolean>(false);
@@ -313,6 +342,10 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
 
   // World 03: Anatomy Hotspots, Illustrative CFD Airflow, Wing Angle, Exploded X-Ray & Discovery
   const [windTunnelEnabled, setWindTunnelEnabled] = useState<boolean>(false);
+  const [anatomyControlsOpen, setAnatomyControlsOpen] = useState(false);
+  const anatomyControlsOpenRef = useRef(false);
+  const [chapterDetailsOpen, setChapterDetailsOpen] = useState(false);
+  const chapterDetailsOpenRef = useRef(false);
   const windTunnelRef = useRef<boolean>(false);
   const [wingAngleOverride, setWingAngleOverride] = useState<number | null>(null);
   const wingAngleOverrideRef = useRef<number | null>(null);
@@ -333,6 +366,8 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
   // World 05: The Attack — Guided Circuit Camera vs Interactive ¼-Mile Drag Strip
   const [attackExperienceMode, setAttackExperienceMode] = useState<'circuit' | 'drag'>('drag');
   const attackModeRef = useRef<'circuit' | 'drag'>('drag');
+  const [dragPresentationOpen, setDragPresentationOpen] = useState(false);
+  const dragPresentationOpenRef = useRef(false);
   const [activeCircuitShotId, setActiveCircuitShotId] =
     useState<JeskoCircuitCamId>('front-tracking');
   const activeCircuitShotRef = useRef<JeskoCircuitCamId>('front-tracking');
@@ -343,12 +378,14 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
   const [selectedWheel, setSelectedWheel] = useState<JeskoWheelOption>('aircore-carbon');
   const [selectedCaliperIdx, setSelectedCaliperIdx] = useState<number>(0);
   const [headlightMode, setHeadlightMode] = useState<'off' | 'drl' | 'high'>('high');
+  const headlightModeRef = useRef(headlightMode);
 
   // World 07: The Science of Performance — Active Spec Tab
   const [activeScienceTab, setActiveScienceTab] = useState<number>(0);
 
   // Sound & Fullscreen
-  const [soundEnabled, setSoundEnabled] = useState<boolean>(false);
+  const soundEnabled = useGarageStore((state) => state.soundEnabled);
+  const setSoundEnabled = useGarageStore((state) => state.setSoundEnabled);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
 
   // Real-Time Quarter-Mile Drag Race State (World 05)
@@ -392,6 +429,15 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
     [scrollProgress]
   );
 
+  useEffect(() => {
+    setAnatomyControlsOpen(false);
+    setChapterDetailsOpen(false);
+    setActiveHotspot(null);
+  }, [activeWorld.id]);
+  useEffect(() => {
+    if (activeHotspot && activeWorld.id === 'anatomy') hotspotCloseRef.current?.focus();
+  }, [activeHotspot, activeWorld.id]);
+
   // Sync mutable refs for zero-re-mount animation loop
   useEffect(() => {
     ignitedRef.current = ignited;
@@ -412,6 +458,15 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
     windTunnelRef.current = windTunnelEnabled;
   }, [windTunnelEnabled]);
   useEffect(() => {
+    anatomyControlsOpenRef.current = anatomyControlsOpen;
+  }, [anatomyControlsOpen]);
+  useEffect(() => {
+    chapterDetailsOpenRef.current = chapterDetailsOpen;
+  }, [chapterDetailsOpen]);
+  useEffect(() => {
+    dragPresentationOpenRef.current = dragPresentationOpen;
+  }, [dragPresentationOpen]);
+  useEffect(() => {
     wingAngleOverrideRef.current = wingAngleOverride;
   }, [wingAngleOverride]);
   useEffect(() => {
@@ -429,6 +484,9 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
   useEffect(() => {
     isHoldingLaunchRef.current = isHoldingLaunch;
   }, [isHoldingLaunch]);
+  useEffect(() => {
+    headlightModeRef.current = headlightMode;
+  }, [headlightMode]);
 
   // Apply Bespoke Paint, Finish, Wheel & Caliper Configuration to the 3D Jesko Rig
   useEffect(() => {
@@ -490,10 +548,8 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
     setIgniteHoldProgress(1);
     setIsHoldingIgnite(false);
     setIgnited(true);
-    setSoundEnabled(true);
     postIgnitionElapsedRef.current = 0.001;
 
-    garageAudio.unlock(true);
     garageAudio.stopIgnitionCrank(true);
     exhaustFlamePowerRef.current = 1.65;
   }, []);
@@ -507,6 +563,9 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
     setCameraOverride('AUTO');
     setLightStudioOverride('AUTO');
     setExaminationMode(false);
+    setAnatomyControlsOpen(false);
+    setChapterDetailsOpen(false);
+    setDragPresentationOpen(false);
     userOrbitYawRef.current = 0;
     userOrbitPitchRef.current = 0;
     userZoomScaleRef.current = 1.0;
@@ -530,7 +589,6 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
     if (ignitedRef.current || isHoldingIgniteRef.current) return;
     isHoldingIgniteRef.current = true;
     setIsHoldingIgnite(true);
-    setSoundEnabled(true);
     garageAudio.startIgnitionHoldAudio();
   }, []);
 
@@ -592,8 +650,6 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
       isHoldingLaunchRef.current = true;
       setDragStage('prestage');
       dragStageRef.current = 'prestage';
-      garageAudio.setEnabled(true);
-      setSoundEnabled(true);
       garageAudio.playJeskoRevAsset();
 
       clearTreeTimers();
@@ -703,12 +759,28 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
 
   // Keyboard bindings (Spacebar to ignite / rev / launch, H for Zen HUD toggle, 1-8 for Worlds)
   useEffect(() => {
+    const isInteractiveControl = (target: EventTarget | null) =>
+      target instanceof Element &&
+      !!target.closest('button:not(#igniteBtn):not(#launchBtn), a, input, select, textarea, [contenteditable="true"]');
+
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== 'Escape' && isInteractiveControl(e.target)) return;
       if (e.code === 'KeyH' && !e.repeat) {
         setHudCollapsed((v) => !v);
         return;
       }
       if (e.code === 'Escape') {
+        if (chapterDetailsOpenRef.current) {
+          setChapterDetailsOpen(false);
+          chapterTriggerRef.current?.focus();
+        }
+        if (document.activeElement === hotspotCloseRef.current && anatomyTriggerRef.current) {
+          handleResetView();
+        }
+        if (anatomyControlsOpenRef.current || document.activeElement === hotspotCloseRef.current) {
+          setAnatomyControlsOpen(false);
+          anatomyTriggerRef.current?.focus();
+        }
         setActiveHotspot(null);
         setDirectorDrawerTab('none');
         setShowAttackVsAbsolut(false);
@@ -723,18 +795,18 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
         const { world } = evaluateJeskoWorldForScroll(scrollCurrentRef.current);
         if (world.id === 'attack' && attackModeRef.current === 'drag') {
           e.preventDefault();
+          if (!dragPresentationOpenRef.current) {
+            dragPresentationOpenRef.current = true;
+            setDragPresentationOpen(true);
+          }
           handleLaunchPressDown();
         } else if (world.id === 'heart') {
           e.preventDefault();
           setIsRevvingHeart(true);
-          garageAudio.setEnabled(true);
-          setSoundEnabled(true);
           garageAudio.playJeskoRevAsset();
           exhaustFlamePowerRef.current = 1.4;
         } else {
           e.preventDefault();
-          garageAudio.setEnabled(true);
-          setSoundEnabled(true);
           garageAudio.playJeskoRevAsset();
           exhaustFlamePowerRef.current = 1.25;
         }
@@ -743,6 +815,7 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
 
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.code === 'Space') {
+        if (isInteractiveControl(e.target)) return;
         if (!ignitedRef.current) {
           e.preventDefault();
           stopHoldIgnite();
@@ -765,7 +838,7 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [startHoldIgnite, stopHoldIgnite, handleLaunchPressDown, handleLaunchRelease]);
+  }, [startHoldIgnite, stopHoldIgnite, handleLaunchPressDown, handleLaunchRelease, handleResetView]);
 
   // ===========================================================================
   // PERSISTENT 3D SCENE, 7-SOURCE STUDIO LIGHTING RIG & CINEMATOGRAPHY ENGINE
@@ -778,19 +851,19 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
     const height = container.clientHeight || window.innerHeight;
 
     const scene = new THREE.Scene();
-    const bgColor = new THREE.Color(0x030405);
+    const bgColor = new THREE.Color(NOCTURNAL_BACKGROUND);
     scene.background = bgColor;
-    const sceneFog = new THREE.FogExp2(0x030405, 0.038);
+    const sceneFog = new THREE.FogExp2(NOCTURNAL_BACKGROUND, NOCTURNAL_FOG_DENSITY);
     scene.fog = sceneFog;
 
-    const camera = new THREE.PerspectiveCamera(
-      focalLengthToVerticalFov(50),
-      width / height,
-      0.1,
-      220
-    );
-    camera.position.set(4.25, 1.38, 6.05);
-    camera.lookAt(0, 0.72, 0.12);
+    const camera = new THREE.PerspectiveCamera(AWAKENING_HERO_SHOT.fov, width / height, 0.1, 220);
+    camera.position.set(...AWAKENING_HERO_SHOT.position);
+    camera.lookAt(...AWAKENING_HERO_SHOT.target);
+    const heroFrameShift = new THREE.Vector3();
+    const heroFrameAppliedShift = new THREE.Vector3();
+    const heroFrameRight = new THREE.Vector3();
+    const heroFrameUp = new THREE.Vector3();
+    const heroFrameLookTarget = new THREE.Vector3();
 
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -806,39 +879,27 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.setSize(width, height);
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 0.72;
+    renderer.toneMapping = THREE.AgXToneMapping;
+    renderer.toneMappingExposure = 1;
     renderer.shadowMap.enabled = false;
 
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
 
-    const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    const roomEnvTexture = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
-    scene.environment = roomEnvTexture;
-    scene.environmentIntensity = 0.04;
+    // Emissive studio strips are the main post-ignition light source; before ignition the
+    // environment is almost black so only the torch reveals the car.
+    const studioEnvTexture = createStudioEnvironment(renderer);
+    scene.environment = studioEnvTexture;
+    scene.environmentIntensity = PRE_IGNITION_ENV_INTENSITY;
 
     // -------------------------------------------------------------------------
-    // 1. Pre-Ignition Pitch-Black Cursor Torch Light (SpotLight + Volumetric Cone)
+    // 1. Viewer-held torch: a narrow beam from just above the camera that follows the cursor
     // -------------------------------------------------------------------------
-    const torchLight = new THREE.SpotLight(0xe9ecef, 190, 28, Math.PI * 0.28, 0.72, 1.35);
+    const torchLight = new THREE.SpotLight(0xf4f6ff, TORCH_PRE_IGNITION_INTENSITY, 0, 0.17, 0.75, 2);
     torchLight.position.set(0, 3.8, 3.6);
     torchLight.castShadow = false;
     scene.add(torchLight);
     scene.add(torchLight.target);
-
-    const torchConeGeo = new THREE.ConeGeometry(1.65, 4.2, 32, 1, true);
-    const torchConeMat = new THREE.MeshBasicMaterial({
-      color: 0xe9ecef,
-      transparent: true,
-      opacity: 0.042,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-    const torchConeMesh = new THREE.Mesh(torchConeGeo, torchConeMat);
-    torchConeMesh.position.set(0, 1.9, 1.8);
-    scene.add(torchConeMesh);
 
     // -------------------------------------------------------------------------
     // 2. PART 05: 7-SOURCE PROFESSIONAL AUTOMOTIVE LIGHTING RIG
@@ -915,17 +976,56 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
     // 3. Source 7: FLOOR REFLECTION & CONTACT SHADOW GROUNDING
     // -------------------------------------------------------------------------
     const floorGeo = new THREE.PlaneGeometry(160, 160);
+    const asphaltTexture = createAsphaltTexture();
     const floorMat = new THREE.MeshStandardMaterial({
-      color: 0x030405,
-      roughness: 0.16,
-      metalness: 0.72,
+      color: 0x060607,
+      roughness: 0.9,
+      metalness: 0.1,
+      map: asphaltTexture,
+      roughnessMap: asphaltTexture,
+      envMapIntensity: 0,
     });
     const floorMesh = new THREE.Mesh(floorGeo, floorMat);
     floorMesh.rotation.x = -Math.PI / 2;
     scene.add(floorMesh);
 
+    // Wet-asphalt planar reflection (hardware GPUs only; it re-renders the scene at half resolution).
+    const wetFloor = isSoftwareGl ? null : createWetFloorReflector(40, renderer.getPixelRatio());
+    if (wetFloor) scene.add(wetFloor);
+
     const contactShadowDisc = createContactShadowDisc();
     scene.add(contactShadowDisc);
+
+    // Studio fixtures above the car: a halo ring and four strip bars that flicker on at ignition.
+    const fixtureGroup = new THREE.Group();
+    const fixtureGeometries: THREE.BufferGeometry[] = [];
+    const studioFixtures: { material: THREE.MeshBasicMaterial; base: THREE.Color; delay: number }[] = [];
+    const addFixture = (geometry: THREE.BufferGeometry, hex: number, strength: number, setup: (mesh: THREE.Mesh) => void) => {
+      const material = new THREE.MeshBasicMaterial({ color: 0x000000, fog: false });
+      const mesh = new THREE.Mesh(geometry, material);
+      setup(mesh);
+      fixtureGeometries.push(geometry);
+      studioFixtures.push({ material, base: new THREE.Color(hex).multiplyScalar(strength), delay: 0.3 + studioFixtures.length * 0.12 });
+      fixtureGroup.add(mesh);
+    };
+    addFixture(new THREE.TorusGeometry(4.2, 0.035, 12, 160), 0xf3f5ff, 4, (mesh) => {
+      mesh.rotation.x = Math.PI / 2;
+      mesh.position.y = 4.1;
+    });
+    for (const x of [-2.2, -0.75, 0.75, 2.2]) {
+      addFixture(new THREE.BoxGeometry(0.12, 0.03, 11), 0xffffff, 3.2, (mesh) => mesh.position.set(x, 5.6, 0));
+    }
+    scene.add(fixtureGroup);
+
+    const post = isSoftwareGl ? null : createCinematicComposer(renderer, scene, camera, {
+      bloomStrength: 0.85,
+      bloomRadius: 0.68,
+      bloomThreshold: 0.92,
+    });
+    const renderFrame = (elapsedSeconds: number) => {
+      if (post) post.render(elapsedSeconds);
+      else renderer.render(scene, camera);
+    };
 
     // -------------------------------------------------------------------------
     // 4. 3D "JESKO" Monument Wall & Blueprint Orthographic Dimension Rig
@@ -1042,20 +1142,56 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
         setModelReady(true);
       })
       .catch((err) => {
-        console.warn('Jesko load fallback:', err);
-        setLoadPct(100);
-        setModelReady(true);
+        if (isDisposed) return;
+        console.error('Unable to load the Jesko model:', err);
+        setModelLoadFailed(true);
       });
 
     // Pre-allocated math objects outside render loop (zero GC)
     const raycaster = new THREE.Raycaster();
-    const torchAimTarget = new THREE.Vector3(0, 0.48, 0.6);
+    const torchAimTarget = new THREE.Vector3(...AWAKENING_HERO_SHOT.target);
     const desiredCamPos = new THREE.Vector3();
-    const smoothedLookTarget = new THREE.Vector3(0, 0.72, 0.12);
+    const smoothedLookTarget = new THREE.Vector3(...AWAKENING_HERO_SHOT.target);
     const targetLookVec = new THREE.Vector3();
     const offsetVec = new THREE.Vector3();
     const spherical = new THREE.Spherical();
     const projVec = new THREE.Vector3();
+    const smoothedPointer = new THREE.Vector2();
+    const torchViewPlane = new THREE.Plane();
+    const cameraForward = new THREE.Vector3();
+    const torchOffset = new THREE.Vector3(0, 1.2, 0);
+    const heroTargetVec = new THREE.Vector3();
+    let shakeClock = 0;
+
+    // The torch rides 1.2 m above the lens and aims where the cursor ray meets the focal plane.
+    const aimTorchAtPointer = (focus: THREE.Vector3, damping: number) => {
+      camera.getWorldDirection(cameraForward);
+      torchViewPlane.setFromNormalAndCoplanarPoint(cameraForward, focus);
+      raycaster.setFromCamera(smoothedPointer, camera);
+      if (raycaster.ray.intersectPlane(torchViewPlane, projVec)) torchAimTarget.lerp(projVec, damping);
+      torchLight.position.copy(camera.position).add(torchOffset);
+      torchLight.target.position.copy(torchAimTarget);
+      torchLight.target.updateMatrixWorld();
+    };
+
+    // Camera-space parallax and ignition shake, applied after lookAt so the aim point stays put.
+    const applyLensMotion = (lookAt: THREE.Vector3, shakeAmount: number, parallax: boolean) => {
+      camera.updateMatrixWorld(true);
+      heroFrameRight.setFromMatrixColumn(camera.matrixWorld, 0);
+      heroFrameUp.setFromMatrixColumn(camera.matrixWorld, 1);
+      heroFrameShift.set(0, 0, 0);
+      if (parallax) {
+        heroFrameShift.addScaledVector(heroFrameRight, -smoothedPointer.x * 0.35)
+          .addScaledVector(heroFrameUp, smoothedPointer.y * 0.18);
+      }
+      if (shakeAmount > 0) {
+        heroFrameShift.x += Math.sin(shakeClock * 1.3) * Math.cos(shakeClock * 0.7) * shakeAmount;
+        heroFrameShift.y += Math.sin(shakeClock * 2.1) * shakeAmount * 0.7;
+      }
+      camera.position.add(heroFrameShift);
+      camera.lookAt(lookAt);
+      heroFrameAppliedShift.copy(heroFrameShift);
+    };
 
     // Pointer & Scroll Listeners
     const handlePointerMove = (e: PointerEvent) => {
@@ -1161,7 +1297,9 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
       }
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
-      renderer.render(scene, camera);
+      post?.setSize(w, h);
+      if (wetFloor) resizeWetFloorReflector(wetFloor, w, h, renderer.getPixelRatio());
+      renderFrame(performance.now() / 1000);
     };
     window.addEventListener('resize', handleResize);
 
@@ -1171,6 +1309,7 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
     let lastTime = performance.now();
     let hotspotFrameCounter = 0;
     let lastReportedScroll = 0;
+    const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
 
     const afterDraw = (cb: () => void) => {
       const gl2 = renderer.getContext() as WebGL2RenderingContext;
@@ -1209,25 +1348,36 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
       lastTime = now;
 
       const rig = jeskoRigRef.current;
+      const reducedMotion = motionPreference.matches;
 
       // =======================================================================
       // PHASE A: PRE-IGNITION PITCH-BLACK OBSIDIAN CHAMBER + TORCH + HOLD IGNITE
       // =======================================================================
       if (!ignitedRef.current) {
-        crimsonHorizonMat.opacity = 0.42;
-        scene.environmentIntensity = 0.42;
-        renderer.toneMappingExposure = 0.88;
-        hemiFill.intensity = 0.45;
-        keyLight.color.setHex(0xfff9f2);
-        keyLight.intensity = 1.35;
-        frontFillLight.color.setHex(0xe9ecef);
-        frontFillLight.intensity = 0.95;
-        rearRimLight.color.setHex(0xdbeafe);
-        rearRimLight.intensity = 3.2;
-        crimsonAccentLight.color.setHex(0xb52b30);
-        crimsonAccentLight.intensity = 3.5;
-        torchLight.decay = 0.6;
-        torchLight.intensity = 42;
+        bgColor.setHex(NOCTURNAL_BACKGROUND);
+        sceneFog.color.setHex(NOCTURNAL_BACKGROUND);
+        sceneFog.density = NOCTURNAL_FOG_DENSITY;
+        overheadStripGroup.visible = false;
+        jeskoBackdrop.group.visible = false;
+        blueprintRig.visible = false;
+        circuitGroup.visible = false;
+        aeroGroup.visible = false;
+        if (ghostCloneRef.current) ghostCloneRef.current.root.visible = false;
+        if (rig) rig.root.position.x = 0;
+        // Only the torch lights the chamber before ignition.
+        sideStripLight.intensity = 0;
+        crimsonHorizonMat.opacity = 0;
+        scene.environmentIntensity = PRE_IGNITION_ENV_INTENSITY;
+        renderer.toneMappingExposure = 1;
+        hemiFill.intensity = 0;
+        keyLight.intensity = 0;
+        frontFillLight.intensity = 0;
+        rearRimLight.intensity = 0;
+        crimsonAccentLight.intensity = 0;
+        floorMat.envMapIntensity = 0;
+        studioFixtures.forEach((fixture) => fixture.material.color.setScalar(0));
+        torchLight.decay = 2;
+        torchLight.intensity = 9;
         if (isHoldingIgniteRef.current) {
           igniteHoldRef.current = Math.min(1, igniteHoldRef.current + realDt / 1.45);
           setIgniteHoldProgress(igniteHoldRef.current);
@@ -1235,7 +1385,7 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
 
           if (rig) {
             if (igniteHoldRef.current > 0.68) {
-              const flicker = Math.sin(now * 0.065) > 0 ? igniteHoldRef.current * 1.9 : 0.14;
+              const flicker = reducedMotion ? 0.55 : 0.35 + igniteHoldRef.current * 0.4;
               rig.setLightingState({
                 mode: 'drl',
                 drlIntensity: flicker,
@@ -1276,11 +1426,11 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
         if (hits.length > 0) {
           const hitPt = hits[0].point;
           hitPt.y = 0.45;
-          torchAimTarget.lerp(hitPt, Math.min(1, dt * 14));
+          torchAimTarget.lerp(hitPt, reducedMotion ? 1 : 1 - Math.exp(-4 * dt));
         } else {
           torchAimTarget.lerp(
             new THREE.Vector3(pointerNdcRef.current.x * 2.6, 0.55, 0.5),
-            Math.min(1, dt * 10)
+            reducedMotion ? 1 : 1 - Math.exp(-4 * dt)
           );
         }
 
@@ -1292,16 +1442,14 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
         torchLight.target.position.copy(torchAimTarget);
         torchLight.target.updateMatrixWorld();
 
-        const shake = isHoldingIgniteRef.current ? igniteHoldRef.current * 0.022 : 0;
-        const aspectScale = Math.sqrt(Math.max(1, Math.min(3.1, 1.55 / camera.aspect)));
-        camera.fov = 34;
+        const shake = !reducedMotion && isHoldingIgniteRef.current ? igniteHoldRef.current * 0.006 : 0;
+        const framing = getAwakeningFraming(camera.aspect, 29);
+        camera.fov = framing.fov;
         camera.updateProjectionMatrix();
-        camera.position.set(
-          (Math.random() - 0.5) * shake,
-          1.08 + (Math.random() - 0.5) * shake,
-          6.35 * aspectScale
-        );
-        camera.lookAt(0, 0.54, 0);
+        camera.position.set(4.65 * framing.distanceScale + (Math.random() - 0.5) * shake,
+          0.62 + 0.8 * framing.distanceScale + (Math.random() - 0.5) * shake,
+          6.45 * framing.distanceScale);
+        camera.lookAt(0, 0.62, 0);
 
         renderer.render(scene, camera);
         scheduleNextFrame();
@@ -1314,31 +1462,18 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
       postIgnitionElapsedRef.current += realDt;
       const postT = postIgnitionElapsedRef.current;
 
-      if (torchLight.intensity > 0) {
-        torchLight.intensity = Math.max(0, 190 * (1 - postT * 1.2));
-        torchConeMat.opacity = Math.max(0, 0.042 * (1 - postT * 1.2));
-      } else {
-        torchConeMesh.visible = false;
-      }
+      const reveal = reducedMotion ? 1 : THREE.MathUtils.smoothstep(postT, 0, 1.4);
+      torchLight.intensity = 9 * (1 - reveal);
 
       overheadStripGroup.visible = true;
-      const studioLightFlicker =
-        postT < 0.18
-          ? 0.1
-          : postT < 0.32
-            ? 0.85
-            : postT < 0.44
-              ? 0.22
-              : postT < 0.65
-                ? 0.95
-                : 1.0;
+      const studioLightFlicker = reveal;
 
       // Advance scroll progress smoothly
       const scrollDiff = scrollTargetRef.current - scrollCurrentRef.current;
       if (Math.abs(scrollDiff) < 0.0004) {
         scrollCurrentRef.current = scrollTargetRef.current;
       } else {
-        scrollCurrentRef.current += scrollDiff * Math.min(1, realDt * 9.5);
+        scrollCurrentRef.current += scrollDiff * (reducedMotion ? 1 : 1 - Math.exp(-9.5 * realDt));
       }
       if (Math.abs(scrollCurrentRef.current - lastReportedScroll) > 0.001) {
         lastReportedScroll = scrollCurrentRef.current;
@@ -1352,20 +1487,19 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
         jeskoBackdrop.group.visible = true;
         const dropTargetY = world.id === 'awakening' ? 0.0 : 0.35;
         jeskoBackdrop.group.position.y +=
-          (dropTargetY - jeskoBackdrop.group.position.y) * Math.min(1, dt * 6.5);
+          (dropTargetY - jeskoBackdrop.group.position.y) * (reducedMotion ? 1 : Math.min(1, dt * 6.5));
       } else {
         jeskoBackdrop.group.visible = false;
       }
 
       // Blueprint Dimension Overlay visibility (World 03, World 07, or manual Technical Overlay toggle)
-      blueprintRig.visible =
-        technicalOverlayRef.current || world.id === 'anatomy' || world.id === 'science';
+      blueprintRig.visible = technicalOverlayRef.current;
 
       // Select active Studio Lighting Preset (user Light Studio override OR world default)
       const lightPresetKey: JeskoLightPresetId =
         lightStudioOverrideRef.current !== 'AUTO'
           ? lightStudioOverrideRef.current
-          : world.defaultLightPreset;
+          : world.index >= 4 ? 'obsidian-chamber' : world.defaultLightPreset;
       const lp =
         JESKO_LIGHT_STUDIO_PRESETS[lightPresetKey] ||
         JESKO_LIGHT_STUDIO_PRESETS['obsidian-chamber'];
@@ -1374,25 +1508,28 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
       sceneFog.color.setHex(lp.bgColorHex);
       sceneFog.density = lp.fogDensity;
 
-      const baseRigMultiplier = 4.2 * studioLightFlicker;
-      scene.environmentIntensity = lp.envIntensity * studioLightFlicker;
-      renderer.toneMappingExposure = lp.exposure * (0.45 + 0.55 * studioLightFlicker);
-      hemiFill.intensity = 0.42 * studioLightFlicker;
+      const isSubtleHeroRig =
+        world.id !== 'origin' &&
+        lightStudioOverrideRef.current === 'AUTO';
+      const baseRigMultiplier = (isSubtleHeroRig ? 1.65 : 4.2) * studioLightFlicker;
+      scene.environmentIntensity = THREE.MathUtils.lerp(0.24, lp.envIntensity * (isSubtleHeroRig ? 0.48 : 1), studioLightFlicker);
+      renderer.toneMappingExposure = THREE.MathUtils.lerp(0.65, lp.exposure * (isSubtleHeroRig ? 0.68 : 1), studioLightFlicker);
+      hemiFill.intensity = THREE.MathUtils.lerp(0.3, isSubtleHeroRig ? 0.28 : 0.42, studioLightFlicker);
 
       keyLight.color.setHex(lp.keyColorHex);
-      keyLight.intensity = lp.keyRatio * baseRigMultiplier;
+      keyLight.intensity = THREE.MathUtils.lerp(0.7, lp.keyRatio * (isSubtleHeroRig ? 1.65 : 4.2), studioLightFlicker);
 
       sideStripLight.color.setHex(lp.sideStripColorHex);
       sideStripLight.intensity = lp.sideStripRatio * baseRigMultiplier * 0.72;
 
       rearRimLight.color.setHex(lp.rearRimColorHex);
-      rearRimLight.intensity = lp.rearRimRatio * baseRigMultiplier * 1.35;
+      rearRimLight.intensity = THREE.MathUtils.lerp(1.6, lp.rearRimRatio * (isSubtleHeroRig ? 2.8 : 5.67), studioLightFlicker);
 
       frontFillLight.color.setHex(lp.frontFillColorHex);
-      frontFillLight.intensity = lp.frontFillRatio * baseRigMultiplier;
+      frontFillLight.intensity = THREE.MathUtils.lerp(0.45, lp.frontFillRatio * (isSubtleHeroRig ? 1.65 : 4.2), studioLightFlicker);
 
       crimsonAccentLight.color.setHex(lp.crimsonAccentHex);
-      crimsonAccentLight.intensity = lp.crimsonAccentRatio * baseRigMultiplier * 2.2;
+      crimsonAccentLight.intensity = THREE.MathUtils.lerp(1.0, lp.crimsonAccentRatio * (isSubtleHeroRig ? 1.65 : 4.2) * 2.2, studioLightFlicker);
 
       stripDiffuserMat.opacity = lp.topLightRatio * studioLightFlicker;
       crimsonHorizonMat.opacity = lp.crimsonAccentRatio * 1.8 * studioLightFlicker;
@@ -1401,7 +1538,7 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
       overheadStripGroup.position.y = world.id === 'origin' ? 3.55 : 4.15;
 
       // Exhaust Flame Decay
-      if (exhaustFlamePowerRef.current > 0) {
+      if (exhaustFlamePowerRef.current > 0 && !reducedMotion) {
         exhaustFlamePowerRef.current = Math.max(0, exhaustFlamePowerRef.current - dt * 2.8);
         const f = exhaustFlamePowerRef.current;
         flameMatOuter.opacity = Math.min(0.95, f * 0.85);
@@ -1411,6 +1548,7 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
         rightFlame.scale.set(1, scaleZ * 0.92, 1);
         exhaustPointLight.intensity = f * 8.5;
       } else {
+        exhaustFlamePowerRef.current = 0;
         flameMatOuter.opacity = 0;
         flameMatCore.opacity = 0;
         exhaustPointLight.intensity = 0;
@@ -1439,7 +1577,9 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
       }
 
       // World 05: The Attack — Circuit Tracking OR ¼-Mile Drag Strip Duel
-      if (world.id === 'attack') {
+      const showAttackAction = world.id === 'attack' &&
+        (attackModeRef.current === 'circuit' || dragPresentationOpenRef.current);
+      if (showAttackAction) {
         circuitGroup.visible = true;
 
         if (attackModeRef.current === 'circuit') {
@@ -1521,7 +1661,7 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
       }
 
       // Illustrative CFD Aerodynamic Streamlines (World 03 Anatomy or manual toggle)
-      aeroGroup.visible = world.id === 'anatomy' || windTunnelRef.current;
+      aeroGroup.visible = windTunnelRef.current;
       if (aeroGroup.visible) {
         aeroStreams.forEach((line, idx) => {
           line.position.y = Math.sin(now * 0.0045 + idx * 0.6) * 0.032;
@@ -1565,22 +1705,19 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
           wingAngleOverrideRef.current !== null ? wingAngleOverrideRef.current : defaultWingDeg
         );
 
-        const targetExplode =
-          world.id === 'heart'
-            ? Math.max(explodeTargetRef.current, 0.55)
-            : explodeTargetRef.current;
+        const targetExplode = explodeTargetRef.current;
         currentExplodeRef.current +=
           (targetExplode - currentExplodeRef.current) * Math.min(1, dt * 6);
         rig.setXRayAmount(currentExplodeRef.current);
 
-        if (postT < 1.2) {
-          const flash = postT < 0.35 ? 3.5 : 2.3;
+        if (postT < 1.4 || (postT - realDt < 1.4)) {
+          const mode = headlightModeRef.current;
           rig.setLightingState({
-            mode: 'headlights',
-            headlightIntensity: flash,
-            drlIntensity: 2.6,
-            taillightIntensity: 1.9,
-            brakeIntensity: postT < 0.4 ? 3.4 : 1.2,
+            mode: mode === 'high' ? 'headlights' : mode,
+            headlightIntensity: (mode === 'high' ? 3.2 : mode === 'drl' ? 1.2 : 0) * reveal,
+            drlIntensity: (mode === 'high' ? 2.5 : mode === 'drl' ? 1.9 : 0) * reveal,
+            taillightIntensity: (mode === 'high' ? 1.9 : mode === 'drl' ? 1.2 : 0) * reveal,
+            brakeIntensity: (mode === 'high' ? 1.4 : mode === 'drl' ? 0.8 : 0) * reveal,
           });
         }
       }
@@ -1598,21 +1735,21 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
         targetPosTuple = preset.position;
         targetLookTuple = preset.target;
         targetFovDeg = preset.verticalFovDeg;
-      } else if (world.id === 'attack' && attackModeRef.current === 'circuit') {
+      } else if (showAttackAction && attackModeRef.current === 'circuit') {
         const shot =
           JESKO_CIRCUIT_SHOTS.find((s) => s.id === activeCircuitShotRef.current) ||
           JESKO_CIRCUIT_SHOTS[0];
         targetPosTuple = shot.position;
         targetLookTuple = shot.target;
         targetFovDeg = focalLengthToVerticalFov(shot.lensMm);
-      } else if (world.id === 'attack' && attackModeRef.current === 'drag') {
+      } else if (showAttackAction && attackModeRef.current === 'drag') {
         targetPosTuple = [3.25, 1.35, 6.85];
         targetLookTuple = [0.35, 0.58, 0.25];
         targetFovDeg = 32;
       } else {
         const camPrimary =
-          JESKO_CAMERA_PRESETS[world.defaultCamera] || JESKO_CAMERA_PRESETS.CAM_A;
-        const dollyShift = examinationModeRef.current ? 0 : (localProgress - 0.5) * 0.45;
+          JESKO_CAMERA_PRESETS[world.index >= 4 ? 'CAM_A' : world.defaultCamera] || JESKO_CAMERA_PRESETS.CAM_A;
+        const dollyShift = examinationModeRef.current || reducedMotion ? 0 : (localProgress - 0.5) * 0.45;
 
         targetPosTuple = [
           camPrimary.position[0] + camPrimary.dollyVector[0] * dollyShift,
@@ -1624,14 +1761,19 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
       }
 
       const isPortrait = camera.aspect < 1.0;
-      const aspectScale =
-        (isPortrait ? 1.08 : Math.sqrt(Math.max(1, Math.min(1.65, 1.55 / camera.aspect)))) *
-        userZoomScaleRef.current;
+      const awakeningFraming = getAwakeningFraming(camera.aspect, targetFovDeg);
+      const useAwakeningFraming = world.id === 'awakening' && cameraOverrideRef.current === 'AUTO' && !examinationModeRef.current;
+      const useAnatomyFraming = world.id === 'anatomy' && cameraOverrideRef.current === 'AUTO' && !examinationModeRef.current;
+      const useFullCarFraming = useAwakeningFraming || useAnatomyFraming ||
+        (world.index >= 4 && !showAttackAction && cameraOverrideRef.current === 'AUTO' && !examinationModeRef.current);
+      // Approximate framing calibration from a matching-aspect screenshot; reference camera internals are unavailable.
+      const aspectScale = (useFullCarFraming
+        ? awakeningFraming.distanceScale * (useAnatomyFraming ? 1.25 : useAwakeningFraming ? 1.05 : 1)
+        : isPortrait ? 1.08 : Math.sqrt(Math.max(1, Math.min(1.65, 1.55 / camera.aspect)))) * userZoomScaleRef.current;
 
-      // On portrait viewports, shift look-target slightly down (-0.18) so the car sits in the open upper-center window above the bottom dock
       targetLookVec.set(
         targetLookTuple[0],
-        targetLookTuple[1] + (isPortrait ? -0.18 : 0),
+        targetLookTuple[1] + (isPortrait && !useFullCarFraming ? -0.18 : 0),
         targetLookTuple[2]
       );
       offsetVec.set(...targetPosTuple).sub(targetLookVec).multiplyScalar(aspectScale);
@@ -1653,10 +1795,12 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
 
       desiredCamPos.copy(targetLookVec).add(offsetVec);
 
-      const dampFactor = isSoftwareGl ? 0.68 : 1 - Math.exp(-11.0 * dt);
+      const dampFactor = reducedMotion ? 1 : isSoftwareGl ? 0.68 : 1 - Math.exp(-(useFullCarFraming ? 3.8 : 11) * dt);
       smoothedLookTarget.lerp(targetLookVec, dampFactor);
 
       // Orbit in spherical coordinates around smoothedLookTarget so camera never cuts through the roof
+      camera.position.sub(heroFrameAppliedShift);
+      heroFrameAppliedShift.set(0, 0, 0);
       const currOffset = camera.position.clone().sub(smoothedLookTarget);
       const currSph = new THREE.Spherical().setFromVector3(currOffset);
       let dTheta = spherical.theta - currSph.theta;
@@ -1673,7 +1817,7 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
       camera.position.copy(smoothedLookTarget).add(new THREE.Vector3().setFromSpherical(currSph));
 
       // Adapt vertical FOV on portrait viewports so horizontal FOV remains wide enough to frame the entire 4.626m hypercar
-      const portraitAdaptedFov = isPortrait
+      const portraitAdaptedFov = useFullCarFraming ? awakeningFraming.fov : isPortrait
         ? THREE.MathUtils.radToDeg(
             2 *
               Math.atan(
@@ -1686,13 +1830,25 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
       camera.fov = THREE.MathUtils.lerp(camera.fov, portraitAdaptedFov, dampFactor);
       camera.updateProjectionMatrix();
       camera.lookAt(smoothedLookTarget);
+      if (useAwakeningFraming) {
+        camera.updateMatrixWorld(true);
+        heroFrameRight.setFromMatrixColumn(camera.matrixWorld, 0);
+        heroFrameUp.setFromMatrixColumn(camera.matrixWorld, 1);
+        heroFrameShift.copy(heroFrameRight).multiplyScalar(-0.84)
+          .addScaledVector(heroFrameUp, -0.37);
+        camera.position.add(heroFrameShift);
+        heroFrameLookTarget.copy(smoothedLookTarget).add(heroFrameShift);
+        camera.lookAt(heroFrameLookTarget);
+        heroFrameAppliedShift.copy(heroFrameShift);
+      }
 
       // =======================================================================
       // PHASE E: PROJECT 9 ANATOMY HOTSPOTS IN WORLD 03 OR EXAMINATION MODE
       // =======================================================================
       hotspotFrameCounter++;
       const shouldShowHotspots =
-        world.id === 'anatomy' || examinationModeRef.current || technicalOverlayRef.current;
+        (world.id === 'anatomy' && anatomyControlsOpenRef.current) ||
+        examinationModeRef.current || technicalOverlayRef.current;
 
       if (shouldShowHotspots && hotspotFrameCounter % 3 === 0) {
         const rect = renderer.domElement.getBoundingClientRect();
@@ -1749,8 +1905,10 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
     setCameraOverride('AUTO');
     const target = index === 0 ? 0.01 : getWorldScrollTarget(index);
     scrollTargetRef.current = target;
-    scrollCurrentRef.current = target;
-    setScrollProgress(target);
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      scrollCurrentRef.current = target;
+      setScrollProgress(target);
+    }
   };
 
   const toggleAudio = () => {
@@ -1764,22 +1922,23 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
   };
 
   const triggerManualRev = () => {
-    setSoundEnabled(true);
-    garageAudio.unlock(true);
     garageAudio.playJeskoRevAsset();
     exhaustFlamePowerRef.current = 1.5;
   };
 
-  const isHeroPostIgnition = ignited && scrollProgress < 0.032 && !examinationMode;
+  const isHeroPostIgnition = ignited && activeWorld.id === 'awakening' && !examinationMode;
   const isAttackWorld = ignited && activeWorld.id === 'attack';
+  const isDragIntro = isAttackWorld && attackExperienceMode === 'drag' && !dragPresentationOpen;
+  const isCompactChapter = activeWorld.index >= 4 &&
+    !(isAttackWorld && attackExperienceMode === 'drag' && dragPresentationOpen);
   const activeCameraPresetObj =
     cameraOverride !== 'AUTO'
       ? JESKO_CAMERA_PRESETS[cameraOverride]
-      : JESKO_CAMERA_PRESETS[activeWorld.defaultCamera];
+      : JESKO_CAMERA_PRESETS[isCompactChapter && (activeWorld.id !== 'attack' || isDragIntro) ? 'CAM_A' : activeWorld.defaultCamera];
   const activeLightPresetObj =
     lightStudioOverride !== 'AUTO'
       ? JESKO_LIGHT_STUDIO_PRESETS[lightStudioOverride]
-      : JESKO_LIGHT_STUDIO_PRESETS[activeWorld.defaultLightPreset];
+      : JESKO_LIGHT_STUDIO_PRESETS[activeWorld.index >= 4 ? 'obsidian-chamber' : activeWorld.defaultLightPreset];
 
   const rpmRatio = clamp01((playerDragState.rpm - 3200) / (8500 - 3200));
   const litLeds = Math.round(rpmRatio * 10);
@@ -1799,7 +1958,7 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
 
   return (
     <div
-      className="relative w-screen h-screen overflow-hidden bg-[#030405] text-[#E9ECEF] select-none"
+      className="jesko-experience relative w-screen h-screen overflow-hidden bg-[#030405] text-[#E9ECEF] select-none"
       data-testid="jesko-experience-root"
     >
       {/* Persistent Full-Viewport 3D WebGL Canvas */}
@@ -1834,7 +1993,20 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
         <div
           className="fixed inset-0 z-[80] flex flex-col items-center justify-center bg-[#030405] transition-opacity duration-700"
           data-testid="jesko-preloader"
+          role={modelLoadFailed ? 'alert' : 'status'}
         >
+          {modelLoadFailed ? (
+            <div className="flex flex-col items-center gap-4 px-6 text-center">
+              <p>The car model could not be loaded. Check your connection and try again.</p>
+              <div className="flex gap-4">
+                <button type="button" className="gold-hairline-btn px-4" onClick={() => window.location.reload()}>Reload</button>
+                {onEnterEngineeringGarage && (
+                  <button type="button" className="gold-hairline-btn px-4" onClick={onEnterEngineeringGarage}>Return to garage</button>
+                )}
+              </div>
+            </div>
+          ) : (
+            <>
           <div className="font-mono text-[10px] tracking-[0.42em] uppercase text-[#AEB5BD] mb-3">
             KOENIGSEGG // ÄNGELHOLM · BEYOND THE MACHINE
           </div>
@@ -1853,6 +2025,8 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
           <div className="mt-3 font-mono text-[10px] tracking-[0.3em] text-[#AEB5BD]">
             INITIALIZING VIRTUAL STUDIO · {loadPct}%
           </div>
+            </>
+          )}
         </div>
       )}
 
@@ -1862,10 +2036,10 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
          ===================================================================== */}
       {modelReady && !ignited && (
         <div
-          className="fixed inset-x-0 bottom-[7vh] z-[30] flex flex-col items-center gap-3.5 px-4"
+          className="fixed inset-x-0 bottom-[3vh] z-[30] flex flex-col items-center gap-2 px-4 text-center"
           data-testid="jesko-pre-ignition-layer"
         >
-          <div className="font-mono text-[9px] tracking-[0.36em] uppercase text-[#AEB5BD]/70 mb-1">
+          <div className="hidden sm:block font-mono text-[9px] tracking-[0.25em] uppercase text-[#AEB5BD]/70">
             WORLD 01 // THE OBSIDIAN CHAMBER · NOT BUILT TO FOLLOW
           </div>
 
@@ -1878,8 +2052,9 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
             onPointerUp={stopHoldIgnite}
             onPointerLeave={stopHoldIgnite}
             onPointerCancel={stopHoldIgnite}
+            onBlur={stopHoldIgnite}
             aria-label="Hold to ignite Jesko V8"
-            className="relative w-[84px] h-[84px] grid place-items-center bg-transparent border-0 text-[#E9ECEF] cursor-pointer transition-transform duration-200 active:scale-95"
+            className="relative w-[56px] h-[56px] grid place-items-center bg-transparent border-0 text-[#E9ECEF] cursor-pointer transition-transform duration-200 active:scale-95"
           >
             <svg viewBox="0 0 100 100" className="w-full h-full overflow-visible">
               <polygon
@@ -2061,14 +2236,14 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
          ===================================================================== */}
       {isHeroPostIgnition && !hudCollapsed && (
         <div
-          className="fixed inset-x-0 bottom-[10vh] z-[15] flex flex-col items-center pointer-events-none px-6 text-center"
+          className="fixed left-0 bottom-24 md:bottom-20 z-[15] flex flex-col items-start pointer-events-none px-5 md:px-10 text-left max-w-[50vw] sm:max-w-sm"
           data-testid="jesko-hero-resurrected"
         >
-          <div className="font-mono text-[10px] tracking-[0.38em] uppercase text-[#B52B30] mb-1.5 jesko-text-shadow">
-            A BEAST RESURRECTED · {activeCameraPresetObj.code}
+          <div className="font-mono text-[9px] tracking-[0.22em] uppercase text-[#B52B30] mb-2 jesko-text-shadow">
+            01 / AWAKENING
           </div>
           <h1
-            className="text-4xl sm:text-6xl md:text-7xl font-black uppercase tracking-[0.06em] text-[#E9ECEF] leading-[0.94] jesko-text-shadow"
+            className="text-xl sm:text-3xl md:text-4xl font-black uppercase tracking-[0.03em] text-[#E9ECEF] leading-[0.98] jesko-text-shadow"
             style={{ fontFamily: "'Bebas Neue', 'Anton', sans-serif" }}
           >
             NOT BUILT TO FOLLOW.{' '}
@@ -2079,14 +2254,120 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
             data-testid="jesko-begin-journey-btn"
             data-cursor="EXPLORE"
             onClick={() => jumpToWorld(1)}
-            className="mt-5 pointer-events-auto flex flex-col items-center gap-2 bg-transparent border-0 text-[#AEB5BD] hover:text-[#E9ECEF] cursor-pointer"
+            className="mt-3 pointer-events-auto flex items-center gap-3 bg-transparent border-0 text-[#AEB5BD] hover:text-[#E9ECEF] cursor-pointer"
           >
-            <span className="font-mono text-[9px] tracking-[0.34em] uppercase">
-              Scroll or Click to Enter The Eight Worlds
+            <span className="font-mono text-[9px] tracking-[0.16em] uppercase">
+              Explore the story →
             </span>
-            <span className="jesko-scroll-cue-line" />
           </button>
         </div>
+      )}
+
+      {ignited && !hudCollapsed && activeWorld.id === 'anatomy' && (
+        <>
+          <section className="jesko-anatomy-intro" aria-label="Anatomy">
+            <p className="jesko-anatomy-eyebrow">03 / ANATOMY</p>
+            <h1>EVERY CURVE<br />IS A DECISION.</h1>
+            <button
+              type="button"
+              className="jesko-anatomy-action"
+              ref={anatomyTriggerRef}
+              aria-expanded={anatomyControlsOpen}
+              aria-controls="jesko-anatomy-controls"
+              onClick={() => setAnatomyControlsOpen((open) => !open)}
+            >
+              {anatomyControlsOpen ? 'Close details' : 'Explore details'} →
+            </button>
+          </section>
+
+          {anatomyControlsOpen && (
+            <section
+              id="jesko-anatomy-controls"
+              className="jesko-anatomy-panel"
+              aria-label="Anatomy controls"
+              data-testid="jesko-anatomy-controls"
+            >
+              <div className="jesko-anatomy-panel-header">
+                <span>Explore the anatomy</span>
+                <button type="button" onClick={() => {
+                  setAnatomyControlsOpen(false);
+                  anatomyTriggerRef.current?.focus();
+                }} aria-label="Close anatomy controls">×</button>
+              </div>
+              <p>{activeWorld.editorialParagraph}</p>
+              <p>{activeWorld.metrics.map((metric) => `${metric.value} · ${metric.label}`).join(' / ')}</p>
+              <p>Choose a component or select a marker on the car.</p>
+              <div className="jesko-anatomy-components">
+                {JESKO_ANATOMY_HOTSPOTS.map((hotspot) => (
+                  <button
+                    type="button"
+                    key={hotspot.id}
+                    onClick={() => {
+                      handleSelectHotspot(hotspot.id);
+                      setAnatomyControlsOpen(false);
+                    }}
+                  >
+                    {hotspot.code}
+                  </button>
+                ))}
+              </div>
+              <p>Camera</p>
+              <div className="jesko-anatomy-options">
+                {([
+                  ['Front View', 'CAM_B'],
+                  ['Side Profile', 'CAM_C'],
+                  ['Rear Wing', 'CAM_E'],
+                  ['Aerial View', 'CAM_G'],
+                ] as const).map(([label, camera]) => (
+                  <button type="button" key={camera} aria-pressed={cameraOverride === camera} onClick={() => setCameraOverride(camera)}>{label}</button>
+                ))}
+                <button type="button" onClick={handleResetView}>Reset</button>
+              </div>
+              <p>Engineering</p>
+              <div className="jesko-anatomy-options">
+                <button type="button" aria-pressed={windTunnelEnabled} onClick={() => setWindTunnelEnabled((enabled) => !enabled)}>CFD Streamlines</button>
+                {[
+                  { label: 'Wing 0° Cruise', deg: 0 },
+                  { label: 'Wing +12° Track', deg: 12 },
+                  { label: 'Wing +25° Brake', deg: 25 },
+                ].map((option) => (
+                  <button type="button" key={option.deg} aria-pressed={wingAngleOverride === option.deg} onClick={() => setWingAngleOverride(option.deg)}>{option.label}</button>
+                ))}
+                <button
+                  type="button"
+                  aria-pressed={explodeFactor > 0.1}
+                  onClick={() => {
+                    const next = explodeFactor > 0.1 ? 0 : 0.85;
+                    setExplodeFactor(next);
+                    explodeTargetRef.current = next;
+                  }}
+                >
+                  X-Ray Cutaway
+                </button>
+              </div>
+            </section>
+          )}
+        </>
+      )}
+
+      {ignited && !hudCollapsed && isCompactChapter && (
+        <section className="jesko-anatomy-intro" aria-label={`${activeWorld.shortNavLabel} introduction`}>
+          <p className="jesko-anatomy-eyebrow">{activeWorld.number} / {activeWorld.shortNavLabel}</p>
+          <h1>{activeWorld.headlineCopy}</h1>
+          <button
+            type="button"
+            className="jesko-anatomy-action"
+            ref={chapterTriggerRef}
+            aria-expanded={isDragIntro ? dragPresentationOpen : chapterDetailsOpen}
+            aria-controls={isDragIntro ? 'jesko-drag-hud' : 'jesko-chapter-details'}
+            onClick={() => {
+              if (isDragIntro) setDragPresentationOpen(true);
+              else setChapterDetailsOpen((open) => !open);
+            }}
+          >
+            {isDragIntro ? 'Enter drag race' : chapterDetailsOpen ? 'Close details' : 'Explore details'} →
+          </button>
+        </section>
       )}
 
       {/* =====================================================================
@@ -2096,12 +2377,30 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
       {ignited &&
         !hudCollapsed &&
         !isHeroPostIgnition &&
+        activeWorld.id !== 'anatomy' &&
+        (!isCompactChapter || (chapterDetailsOpen && !isDragIntro)) &&
         !(isAttackWorld && attackExperienceMode === 'drag') && (
           <section
-            className="fixed inset-0 z-[14] pointer-events-none flex flex-col justify-between px-5 pt-16 pb-24 md:px-12 md:pt-20 md:pb-24"
+            id={isCompactChapter ? 'jesko-chapter-details' : undefined}
+            aria-label={isCompactChapter ? `${activeWorld.shortNavLabel} details` : undefined}
+            className={isCompactChapter
+              ? 'jesko-anatomy-panel jesko-chapter-panel'
+              : 'fixed inset-0 z-[14] pointer-events-none flex flex-col justify-between px-5 pt-16 pb-24 md:px-12 md:pt-20 md:pb-24'}
             data-testid="jesko-editorial-overlay"
           >
-            {/* Top-Left World Narrative Header + Active Cinematography Readout */}
+            {isCompactChapter ? (
+              <>
+                <div className="jesko-anatomy-panel-header">
+                  <span>{activeWorld.shortNavLabel}</span>
+                  <button type="button" aria-label="Close chapter details" onClick={() => {
+                    setChapterDetailsOpen(false);
+                    chapterTriggerRef.current?.focus();
+                  }}>×</button>
+                </div>
+                <p>{activeWorld.secondaryCopy}</p>
+                <p>{activeWorld.editorialParagraph}</p>
+              </>
+            ) : (
             <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
               <div className="max-w-lg">
                 <div className="flex flex-wrap items-center gap-2 mb-2">
@@ -2142,6 +2441,7 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
                 </div>
               </div>
             </div>
+            )}
 
             {/* Bottom Contextual World Interactive Strip */}
             <div className="flex flex-wrap items-end justify-between gap-4">
@@ -2230,101 +2530,6 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
                 </div>
               )}
 
-              {/* WORLD 03: THE ANATOMY — Quick Views, CFD Airflow, Wing Pitch & X-Ray */}
-              {activeWorld.id === 'anatomy' && (
-                <div
-                  className="pointer-events-auto flex flex-col items-end gap-2.5"
-                  data-testid="jesko-anatomy-controls"
-                >
-                  <div className="font-mono text-[8px] tracking-[0.24em] uppercase text-[#AEB5BD] bg-[#080B0F]/90 px-2.5 py-1 border border-[#20262E]">
-                    ILLUSTRATIVE AERODYNAMIC STREAMLINES · CLICK ANY PIN ON VEHICLE TO INSPECT
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setCameraOverride('CAM_B')}
-                      className="px-2.5 py-1.5 bg-[#10151B] border border-[#20262E] hover:border-[#B52B30] font-mono text-[9px] tracking-[0.2em] uppercase text-[#E9ECEF] cursor-pointer"
-                    >
-                      Front View
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setCameraOverride('CAM_C')}
-                      className="px-2.5 py-1.5 bg-[#10151B] border border-[#20262E] hover:border-[#B52B30] font-mono text-[9px] tracking-[0.2em] uppercase text-[#E9ECEF] cursor-pointer"
-                    >
-                      Side Profile
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setCameraOverride('CAM_E')}
-                      className="px-2.5 py-1.5 bg-[#10151B] border border-[#20262E] hover:border-[#B52B30] font-mono text-[9px] tracking-[0.2em] uppercase text-[#E9ECEF] cursor-pointer"
-                    >
-                      Rear Wing
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setCameraOverride('CAM_G')}
-                      className="px-2.5 py-1.5 bg-[#10151B] border border-[#20262E] hover:border-[#B52B30] font-mono text-[9px] tracking-[0.2em] uppercase text-[#E9ECEF] cursor-pointer"
-                    >
-                      Aerial View
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleResetView}
-                      className="px-2.5 py-1.5 bg-[#10151B] border border-[#20262E] hover:border-[#E9ECEF] font-mono text-[9px] tracking-[0.2em] uppercase text-[#AEB5BD] cursor-pointer"
-                    >
-                      Reset
-                    </button>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setWindTunnelEnabled((v) => !v)}
-                      className={`px-3 py-1.5 font-mono text-[9px] tracking-[0.22em] uppercase border cursor-pointer ${
-                        windTunnelEnabled
-                          ? 'bg-[#B52B30] border-[#B52B30] text-[#E9ECEF]'
-                          : 'bg-[#10151B] border-[#20262E] text-[#AEB5BD]'
-                      }`}
-                    >
-                      CFD Streamlines
-                    </button>
-                    {[
-                      { label: 'Wing 0° Cruise', deg: 0 },
-                      { label: 'Wing +12° Track', deg: 12 },
-                      { label: 'Wing +25° Brake', deg: 25 },
-                    ].map((wOpt) => (
-                      <button
-                        key={wOpt.deg}
-                        type="button"
-                        onClick={() => setWingAngleOverride(wOpt.deg)}
-                        className={`px-2.5 py-1.5 font-mono text-[9px] tracking-[0.2em] uppercase border cursor-pointer ${
-                          wingAngleOverride === wOpt.deg
-                            ? 'border-[#B52B30] text-[#E9ECEF] bg-[#10151B]'
-                            : 'border-[#20262E] text-[#AEB5BD] bg-[#080B0F]'
-                        }`}
-                      >
-                        {wOpt.label}
-                      </button>
-                    ))}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const next = explodeFactor > 0.1 ? 0 : 0.85;
-                        setExplodeFactor(next);
-                        explodeTargetRef.current = next;
-                      }}
-                      className={`px-3 py-1.5 font-mono text-[9px] tracking-[0.22em] uppercase border cursor-pointer ${
-                        explodeFactor > 0.1
-                          ? 'bg-[#B52B30] border-[#B52B30] text-[#E9ECEF]'
-                          : 'bg-[#10151B] border-[#20262E] text-[#AEB5BD]'
-                      }`}
-                    >
-                      X-Ray Cutaway
-                    </button>
-                  </div>
-                </div>
-              )}
-
               {/* WORLD 04: THE HEART — E85 vs 98 RON Fuel Selector & Live Throttle Dyno */}
               {activeWorld.id === 'heart' && (
                 <div
@@ -2389,13 +2594,23 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
                     data-testid="jesko-heart-rev-btn"
                     onPointerDown={() => {
                       setIsRevvingHeart(true);
-                      garageAudio.setEnabled(true);
-                      setSoundEnabled(true);
                       garageAudio.playJeskoRevAsset();
                       exhaustFlamePowerRef.current = 1.45;
                     }}
                     onPointerUp={() => setIsRevvingHeart(false)}
                     onPointerLeave={() => setIsRevvingHeart(false)}
+                    onPointerCancel={() => setIsRevvingHeart(false)}
+                    onKeyDown={(event) => {
+                      if (event.code !== 'Space' || event.repeat) return;
+                      event.preventDefault();
+                      setIsRevvingHeart(true);
+                      garageAudio.playJeskoRevAsset();
+                      exhaustFlamePowerRef.current = 1.45;
+                    }}
+                    onKeyUp={(event) => {
+                      if (event.code === 'Space') setIsRevvingHeart(false);
+                    }}
+                    onBlur={() => setIsRevvingHeart(false)}
                     className={`w-full py-2.5 font-mono text-[10px] tracking-[0.28em] uppercase border transition-colors cursor-pointer ${
                       isRevvingHeart
                         ? 'bg-[#B52B30] border-[#B52B30] text-[#E9ECEF]'
@@ -2405,6 +2620,18 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
                     {isRevvingHeart
                       ? 'REVVING 5.0L TWIN-TURBO V8 (8,500 RPM)...'
                       : 'HOLD THROTTLE TO REV V8 · SPACE'}
+                  </button>
+                  <button
+                    type="button"
+                    className="jesko-chapter-xray"
+                    aria-pressed={explodeFactor > 0.1}
+                    onClick={() => {
+                      const next = explodeFactor > 0.1 ? 0 : 0.55;
+                      setExplodeFactor(next);
+                      explodeTargetRef.current = next;
+                    }}
+                  >
+                    {explodeFactor > 0.1 ? 'Close X-ray' : 'Explore X-ray'}
                   </button>
                 </div>
               )}
@@ -2693,7 +2920,7 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
          ===================================================================== */}
       {ignited &&
         !hudCollapsed &&
-        (activeWorld.id === 'anatomy' || examinationMode || technicalOverlay) &&
+        ((activeWorld.id === 'anatomy' && anatomyControlsOpen) || examinationMode || technicalOverlay) &&
         projectedHotspots.map((pin) =>
           pin.visible ? (
             <div
@@ -2705,17 +2932,19 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
                 type="button"
                 data-testid={`jesko-hotspot-${pin.id}`}
                 data-cursor={pin.code}
-                onClick={() => handleSelectHotspot(pin.id)}
-                className="group flex items-center gap-2 bg-[#080B0F]/90 border border-[#20262E] hover:border-[#B52B30] px-2 py-1 cursor-pointer"
+                aria-label={`Inspect ${pin.label}`}
+                title={pin.label}
+                onClick={() => {
+                  handleSelectHotspot(pin.id);
+                  if (activeWorld.id === 'anatomy') setAnatomyControlsOpen(false);
+                }}
+                className="jesko-anatomy-pin"
               >
                 <span
-                  className={`w-2 h-2 ${
+                  className={`w-2 h-2 rounded-full ${
                     discoveredHotspots.includes(pin.id) ? 'bg-[#E9ECEF]' : 'bg-[#B52B30]'
                   }`}
                 />
-                <span className="font-mono text-[9px] tracking-[0.22em] uppercase text-[#E9ECEF]">
-                  {pin.code}
-                </span>
               </button>
             </div>
           ) : null
@@ -2733,7 +2962,16 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
             </span>
             <button
               type="button"
-              onClick={() => setActiveHotspot(null)}
+              ref={hotspotCloseRef}
+              onClick={() => {
+                if (activeWorld.id === 'anatomy') {
+                  handleResetView();
+                  anatomyTriggerRef.current?.focus();
+                } else {
+                  setActiveHotspot(null);
+                }
+              }}
+              aria-label="Close component details"
               className="bg-transparent border-0 font-mono text-[10px] text-[#AEB5BD] hover:text-[#E9ECEF] cursor-pointer"
             >
               [ESC]
@@ -2754,8 +2992,9 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
       {/* =====================================================================
           7. WORLD 05: THE ATTACK — REAL-TIME ¼-MILE DRAG STRIP DUEL HUD
          ===================================================================== */}
-      {isAttackWorld && attackExperienceMode === 'drag' && !hudCollapsed && (
+      {isAttackWorld && attackExperienceMode === 'drag' && dragPresentationOpen && !hudCollapsed && (
         <div
+          id="jesko-drag-hud"
           className="fixed inset-0 z-[18] pointer-events-none"
           data-testid="jesko-velocity-drag-hud"
         >
@@ -2776,6 +3015,18 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
             >
               Switch to 5 Circuit Tracking Cameras →
             </button>
+            {(dragStage === 'idle' || dragStage === 'finished' || dragStage === 'foul') && (
+              <button
+                type="button"
+                onClick={() => {
+                  resetDragRace();
+                  setDragPresentationOpen(false);
+                }}
+                className="ml-3 text-[#AEB5BD] hover:text-[#E9ECEF] font-mono text-[9px] uppercase cursor-pointer"
+              >
+                Close race view
+              </button>
+            )}
           </div>
 
           {/* Top-Center Duel Scoreboard & Two-Lane Drag Strip Progress Bar */}
@@ -2883,6 +3134,7 @@ export const JeskoExperience: React.FC<JeskoExperienceProps> = ({
               onPointerDown={handleLaunchPressDown}
               onPointerUp={handleLaunchRelease}
               onPointerCancel={handleLaunchRelease}
+              onBlur={handleLaunchRelease}
               className={`px-7 py-3.5 font-mono text-[10px] tracking-[0.3em] uppercase border transition-all cursor-pointer ${
                 dragStage === 'foul'
                   ? 'border-[#B52B30] text-[#E9ECEF] bg-[#B52B30]/30'

@@ -87,15 +87,15 @@ export const SITE_CONTENT = {
     title: 'The Garage — Vignesh K N | AI Engineer & Systems Architect',
     monogram: 'VKN',
     ownerName: 'VIGNESH K N',
-    heroHeadline: 'VIGNESH K N / AI ENGINEER. CAR OBSESSED.',
+    heroHeadline: 'VIGNESH K N / AI ENGINEER. SYSTEMS THINKER.',
     heroHeadlineParts: {
       name: 'VIGNESH K N',
       slash: '/',
       role: 'AI ENGINEER.',
-      serifEmphasis: 'CAR OBSESSED.',
+      serifEmphasis: 'SYSTEMS THINKER.',
     },
     subHeadline:
-      '4+ years architecting deterministic AI systems, QLoRA fine-tuned LLMs, enterprise .NET 8 backends, and Azure serverless pipelines.',
+      'I build AI products and dependable software, from the first experiment to production.',
     location: 'Bengaluru, India',
     availability: 'OPEN FOR PRINCIPAL AI / SYSTEMS ARCHITECTURE ROLES',
   },
@@ -163,7 +163,7 @@ export const SITE_CONTENT = {
     closeButton: 'CLOSE',
     gyroEnable: 'GYRO LOOK',
     gyroActive: 'GYRO ON',
-    dragHintDesktop: 'DRAG TO LOOK AROUND · CLICK GOLD MARKERS OR PRESS 1–5',
+    dragHintDesktop: 'DRAG TO LOOK AROUND · CLICK GOLD MARKERS OR PRESS 1, 2, 3, 5',
     dragHintMobile: 'SWIPE TO LOOK AROUND · TAP GOLD MARKERS BELOW',
     qualityLabel: 'QUALITY',
     qualityModes: {
@@ -172,12 +172,11 @@ export const SITE_CONTENT = {
       lite: 'LITE',
     },
     menuItems: [
-      { id: 'garage-lights-on', number: '01', label: 'Home (Garage)', subtitle: 'First-person nocturnal garage' },
-      { id: 'workstation', number: '02', label: 'Work', subtitle: '9 production AI & .NET 8 case studies' },
-      { id: 'notebook', number: '03', label: 'Notebook', subtitle: '16-dot life timeline & philosophy' },
-      { id: 'b-roll', number: '04', label: 'B-roll', subtitle: 'Polaroids, chronograph & field diary' },
-      { id: 'jesko-reveal', number: '05', label: 'Jesko', subtitle: 'The Ghost — 8-chapter hypercar film' },
-      { id: 'resume-overlay', number: '06', label: 'Resume', subtitle: 'Direct dossier & PDF download' },
+      { id: 'garage-lights-on', number: '01', label: 'The garage', subtitle: 'Return to the room' },
+      { id: 'workstation', number: '02', label: 'Work', subtitle: 'Projects and case studies' },
+      { id: 'notebook', number: '03', label: 'About', subtitle: 'Experience and background' },
+      { id: 'b-roll', number: '04', label: 'Archive', subtitle: 'Notes and moments' },
+      { id: 'resume-overlay', number: '05', label: 'Resume', subtitle: 'Experience and contact' },
     ],
     hotspots: {
       work: {
@@ -202,7 +201,7 @@ export const SITE_CONTENT = {
         id: 'key-transition',
         code: 'STA // 04',
         label: 'KEY',
-        sublabel: 'Jesko Key Fob · Turn 180° to The Ghost',
+        sublabel: 'A hidden key · Turn around',
       },
       broll: {
         id: 'b-roll',
@@ -225,15 +224,12 @@ export const SITE_CONTENT = {
 
   uvMirror: {
     header: 'UV FLUORESCENT MIRROR INSCRIPTION // 365NM WAVELENGTH',
-    primaryQuote: 'DETERMINISTIC SYSTEMS BUY MECHANICAL ART.',
+    primaryQuote: 'SOME DETAILS ONLY APPEAR IN A DIFFERENT LIGHT.',
     annotations: [
-      '5.0L TWIN-TURBO V8 // FLAT-PLANE CRANK // 1,600 HP ON E85',
-      'LST 9-SPEED MULTI-CLUTCH // UPOD INSTANT GEAR SELECTION',
-      'QLORA 4-BIT NF4 + AST GATES = ZERO HALLUCINATION PRODUCTION',
-      'THE GHOST SLEEPS BEHIND YOU — TAP THE KEY FOB TO TURN 180°',
+      'LOOK CLOSER. THERE MAY BE SOMETHING BEHIND YOU.',
     ],
-    secretCode: 'GHOST-SPEC-1600-ANGELHOLM',
-    secretLinkLabel: 'OPEN JESKO TELEMETRY MANIFEST',
+    secretCode: 'LOOK CLOSER',
+    secretLinkLabel: 'DISCOVER THE KEY',
   },
 
   caseStudies: [

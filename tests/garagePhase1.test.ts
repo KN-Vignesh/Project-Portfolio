@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { FieldNotebook } from '../src/components/FieldNotebook';
 import { SITE_CONTENT } from '../src/content/content';
 import { GARAGE_COLORS, QUALITY_CONFIGS } from '../src/theme/theme';
 import {
@@ -8,6 +11,169 @@ import {
   getNextLightingState,
   isGarageRoomState,
 } from '../src/store/useGarageStore';
+
+test('Default visit starts at the desk with sound off and no car navigation', () => {
+  assert.equal(useGarageStore.getState().sceneState, 'garage-lights-on');
+  assert.equal(useGarageStore.getState().soundEnabled, false);
+  assert.ok(getCameraPoseForState('garage-lights-on').yaw > 0);
+  assert.equal(SITE_CONTENT.ui.menuItems.some((item) => item.id.startsWith('jesko')), false);
+});
+
+test('Generated workstation model provides interactive monitor and notebook nodes', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const model = await readFile('public/models/garage/workstation.glb');
+  assert.equal(model.toString('ascii', 0, 4), 'glTF');
+  const jsonLength = model.readUInt32LE(12);
+  const gltf: { nodes: { name?: string }[] } = JSON.parse(model.toString('utf8', 20, 20 + jsonLength));
+  const names = new Set(gltf.nodes.map((node) => node.name));
+  for (const name of ['monitor_frame', 'monitor_screen', 'notebook_cover', 'notebook_pages', 'lamp_bulb']) {
+    assert.ok(names.has(name), `Missing ${name} in workstation model`);
+  }
+});
+
+test('Detailed desk model includes its local geometry and texture files', async () => {
+  const { readFile, access } = await import('node:fs/promises');
+  const path = await import('node:path');
+  const directory = path.join('public', 'models', 'garage', 'polyhaven-metal-office-desk');
+  const gltf: { buffers: { uri: string }[]; images: { uri: string }[]; nodes: { name?: string }[] } =
+    JSON.parse(await readFile(path.join(directory, 'metal_office_desk_1k.gltf'), 'utf8'));
+  assert.ok(gltf.nodes.some((node) => node.name === 'metal_office_desk'));
+  for (const resource of [...gltf.buffers, ...gltf.images]) {
+    await access(path.join(directory, resource.uri));
+  }
+});
+
+test('Detailed shelf and lamp models include their local geometry and textures', async () => {
+  const { readFile, access } = await import('node:fs/promises');
+  const path = await import('node:path');
+  for (const id of ['wooden_bookshelf_worn', 'desk_lamp_arm_01']) {
+    const directory = path.join('public', 'models', 'garage', `polyhaven-${id.replaceAll('_', '-')}`);
+    const gltf: { buffers: { uri: string }[]; images: { uri: string }[] } =
+      JSON.parse(await readFile(path.join(directory, `${id}_1k.gltf`), 'utf8'));
+    for (const resource of [...gltf.buffers, ...gltf.images]) {
+      await access(path.join(directory, resource.uri));
+    }
+  }
+});
+
+test('UV clue is revealed only in UV mode and resets after leaving it', () => {
+  const store = useGarageStore.getState();
+  store.enterGarage(false);
+  store.revealUvClue();
+  assert.equal(useGarageStore.getState().uvClueRevealed, false);
+  store.setSceneState('garage-uv');
+  store.revealUvClue();
+  assert.equal(useGarageStore.getState().uvClueRevealed, true);
+  store.setSceneState('workstation');
+  store.returnToGarage();
+  assert.equal(useGarageStore.getState().uvClueRevealed, true);
+  store.cycleLights();
+  assert.equal(useGarageStore.getState().uvClueRevealed, false);
+  store.setSceneState('garage-uv');
+  store.revealUvClue();
+  store.enterGarage(false);
+  assert.equal(useGarageStore.getState().uvClueRevealed, false);
+});
+
+test('Lighting controls preserve every station, selection and camera look offset', () => {
+  const store = useGarageStore.getState();
+  for (const station of ['workstation', 'case-study', 'notebook', 'b-roll'] as const) {
+    store.enterGarage(false);
+    store.setSceneState(station);
+    store.setActiveCaseStudy(SITE_CONTENT.caseStudies[3].slug);
+    store.setActiveTimelineDot(SITE_CONTENT.timelineDots[5].id);
+    store.setActiveBRoll(SITE_CONTENT.bRollItems[2].id);
+    store.setCameraLookOffset(0.18, 0.08);
+
+    for (const mode of ['off', 'uv', 'on'] as const) {
+      assert.equal(store.cycleLights(), mode);
+      const state = useGarageStore.getState();
+      assert.equal(state.sceneState, station);
+      assert.equal(state.lightMode, mode);
+      assert.equal(state.activeCaseStudySlug, SITE_CONTENT.caseStudies[3].slug);
+      assert.equal(state.activeTimelineDotId, SITE_CONTENT.timelineDots[5].id);
+      assert.equal(state.activeBRollId, SITE_CONTENT.bRollItems[2].id);
+      assert.equal(state.cameraYawOffset, 0.18);
+      assert.equal(state.cameraPitchOffset, 0.08);
+    }
+
+    store.setLightMode('uv');
+    assert.equal(useGarageStore.getState().sceneState, station);
+    store.returnToGarage();
+    assert.equal(useGarageStore.getState().sceneState, 'garage-uv');
+    store.revealUvClue();
+    store.setSceneState(station);
+    store.setLightMode('on');
+    assert.equal(useGarageStore.getState().uvClueRevealed, false);
+  }
+  store.enterGarage(false);
+});
+
+test('Work and case studies retain the same project when changing stations', () => {
+  const store = useGarageStore.getState();
+  const project = SITE_CONTENT.caseStudies[7];
+  store.enterGarage(false);
+  store.setSceneState('workstation');
+  store.setActiveCaseStudy(project.slug);
+  assert.equal(useGarageStore.getState().sceneState, 'workstation');
+  store.openCaseStudy(project.slug);
+  store.setSceneState('notebook');
+  store.setSceneState('workstation');
+  assert.equal(useGarageStore.getState().activeCaseStudySlug, project.slug);
+  store.openCaseStudy(project.slug);
+  store.setSceneState('workstation');
+  assert.equal(useGarageStore.getState().activeCaseStudySlug, project.slug);
+  store.setActiveCaseStudy(SITE_CONTENT.caseStudies[0].slug);
+  store.enterGarage(false);
+});
+
+test('Field notebook renders selectable stories and bounds pagination at both ends', () => {
+  for (const index of [0, 7, SITE_CONTENT.timelineDots.length - 1]) {
+    const entry = SITE_CONTENT.timelineDots[index];
+    const html = renderToStaticMarkup(createElement(FieldNotebook, {
+      entry,
+      onSelect: () => {},
+      onClose: () => {},
+      onResume: () => {},
+    }));
+    assert.equal((html.match(/aria-label="Read entry /g) ?? []).length, SITE_CONTENT.timelineDots.length);
+    assert.equal((html.match(/aria-pressed="true"/g) ?? []).length, 1);
+    assert.ok(html.includes(`aria-label="Read entry ${index + 1}:`));
+    const story = html.match(/<article[\s\S]*?<\/article>/)?.[0];
+    assert.ok(story?.includes(entry.year));
+    assert.ok(story?.includes(entry.caption.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')));
+    const previous = html.match(/<button[^>]+aria-label="Previous notebook entry"[^>]*>/)?.[0];
+    const next = html.match(/<button[^>]+aria-label="Next notebook entry"[^>]*>/)?.[0];
+    assert.equal(previous?.includes('disabled=""'), index === 0);
+    assert.equal(next?.includes('disabled=""'), index === SITE_CONTENT.timelineDots.length - 1);
+  }
+});
+
+test('Awakening and Anatomy frame the vehicle bounds across screen shapes', async () => {
+  const THREE = await import('three');
+  const { getAwakeningFraming, JESKO_CAMERA_PRESETS } = await import('../src/utils/jeskoWorldsData');
+  for (const [preset, distanceMultiplier] of [
+    [JESKO_CAMERA_PRESETS.CAM_A, 1],
+    [JESKO_CAMERA_PRESETS.CAM_D, 1.25],
+  ] as const) {
+    for (const aspect of [16 / 9, 1, 9 / 16, 0.32]) {
+      const framing = getAwakeningFraming(aspect, preset.verticalFovDeg);
+      const camera = new THREE.PerspectiveCamera(framing.fov, aspect, 0.1, 220);
+      const target = new THREE.Vector3(...preset.target);
+      camera.position.set(...preset.position).sub(target).multiplyScalar(framing.distanceScale * distanceMultiplier).add(target);
+      camera.lookAt(target);
+      camera.updateMatrixWorld();
+      for (const x of [-1.015, 1.015]) {
+        for (const y of [0, 1.21]) {
+          for (const z of [-2.313, 2.313]) {
+            const point = new THREE.Vector3(x, y, z).project(camera);
+            assert.ok(Math.abs(point.x) < 0.95 && Math.abs(point.y) < 0.95, `Vehicle clipped at aspect ${aspect}`);
+          }
+        }
+      }
+    }
+  }
+});
 
 test('Design system palette strictly matches The Garage specification with zero forbidden colours', () => {
   assert.equal(GARAGE_COLORS.garageBlack, '#070605');
@@ -30,7 +196,7 @@ test('Design system palette strictly matches The Garage specification with zero 
 test('Content single source of truth contains all required Phase 1–6 data structures', () => {
   assert.equal(SITE_CONTENT.preloader.headline, 'NEED MONEY FOR MY GHOST');
   assert.equal(SITE_CONTENT.preloader.enterSoundOn, 'Tap to enter (sound on)');
-  assert.equal(SITE_CONTENT.meta.heroHeadline, 'VIGNESH K N / AI ENGINEER. CAR OBSESSED.');
+  assert.equal(SITE_CONTENT.meta.heroHeadline, 'VIGNESH K N / AI ENGINEER. SYSTEMS THINKER.');
 
   // 9 production case studies
   assert.equal(SITE_CONTENT.caseStudies.length, 9);
@@ -92,9 +258,11 @@ test('Garage state machine transitions cleanly between preloader, lights, statio
   useGarageStore.getState().returnToGarage();
   assert.equal(useGarageStore.getState().sceneState, 'garage-uv');
 
-  // Key transition / Jesko 180-degree camera pose
-  useGarageStore.getState().setSceneState('jesko-reveal');
-  assert.equal(Math.abs(getCameraPoseForState('jesko-reveal').yaw - Math.PI) < 0.001, true);
+  // UV discovery turns around without leaving the garage and preserves the light on return.
+  useGarageStore.getState().setSceneState('key-transition');
+  assert.equal(getCameraPoseForState('key-transition').yaw, Math.PI);
+  useGarageStore.getState().returnToGarage();
+  assert.equal(useGarageStore.getState().sceneState, 'garage-uv');
 
   const nextAfterUv = getNextLightingState('garage-uv');
   assert.equal(nextAfterUv.nextState, 'garage-lights-on');

@@ -15,7 +15,7 @@ class GarageAudioEngine {
   private v8SubOsc: OscillatorNode | null = null;
   private v8Filter: BiquadFilterNode | null = null;
   private v8Gain: GainNode | null = null;
-  private enabled: boolean = true;
+  private enabled: boolean = false;
   private volume: number = 0.92;
   private unlocked: boolean = false;
   private hapticListeners: Set<HapticListener> = new Set();
@@ -37,10 +37,6 @@ class GarageAudioEngine {
   constructor() {
     if (typeof window !== 'undefined') {
       try {
-        const saved = window.localStorage.getItem('vkn_garage_sound');
-        if (saved !== null) {
-          this.enabled = saved === 'true';
-        }
         const savedVol = window.localStorage.getItem('vkn_garage_volume');
         if (savedVol !== null) {
           const parsed = Number(savedVol);
@@ -52,18 +48,6 @@ class GarageAudioEngine {
         // Ignore storage restrictions
       }
 
-      // Preload HTMLAudioElements immediately in browser environments
-      try {
-        this.startupAudioEl = new Audio('/audio/jesko_startup.wav');
-        this.startupAudioEl.preload = 'auto';
-        this.startupAudioEl.load();
-
-        this.revAudioEl = new Audio('/audio/jesko_rev.wav');
-        this.revAudioEl.preload = 'auto';
-        this.revAudioEl.load();
-      } catch {
-        // Ignore in headless/non-audio environments
-      }
     }
   }
 
@@ -128,9 +112,6 @@ class GarageAudioEngine {
       }
       if (this.ctx && this.ctx.state === 'suspended') {
         this.ctx.resume().catch(() => {});
-      }
-      if (this.ctx && !this.buffersLoading && (!this.startupBuffer || !this.revBuffer)) {
-        this.preloadAudioBuffers();
       }
       return this.ctx;
     } catch {
@@ -341,6 +322,7 @@ class GarageAudioEngine {
    * If the user releases early before ignition completes, `stopIgnitionCrank(false)` aborts it.
    */
   public startIgnitionHoldAudio(): void {
+    if (!this.enabled) return;
     this.unlock(true);
     this.isStartupPlayingOnHold = true;
     this.playJeskoStartupAsset(0);
@@ -350,6 +332,7 @@ class GarageAudioEngine {
    * Updates live starter motor whine + compression cranking while holding Ignite (0..1).
    */
   public playStarterHold(progress0to1: number): void {
+    if (!this.enabled) return;
     if (!this.unlocked) {
       this.unlock(true);
     }
@@ -737,6 +720,7 @@ class GarageAudioEngine {
    * `HTMLAudioElement` + procedural V8 synth.
    */
   public playJeskoStartupAsset(offsetSec: number = 0): void {
+    if (!this.enabled) return;
     this.unlock(true);
     this.triggerHaptic('heavy');
     if (typeof window === 'undefined') return;
@@ -790,6 +774,7 @@ class GarageAudioEngine {
    * Uses decoded Web Audio API `AudioBuffer` first, falling back to `HTMLAudioElement` + procedural V8 rev synth.
    */
   public playJeskoRevAsset(loop: boolean = false): void {
+    if (!this.enabled) return;
     this.unlock(true);
     this.triggerHaptic('heavy');
     if (typeof window === 'undefined') return;

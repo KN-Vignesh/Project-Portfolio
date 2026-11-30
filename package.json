@@ -13,6 +13,8 @@
     "test": "tsx --test tests/**/*.test.ts guardian/**/*.test.ts",
     "guardian": "tsx guardian/cli.ts",
     "guardian:test": "tsx --test guardian/**/*.test.ts",
+    "design-loop": "tsx design-loop/cli.ts",
+    "design-loop:capture": "tsx design-loop/cli.ts capture",
     "pr:garage": "tsx scripts/create-garage-pr.ts"
   },
   "dependencies": {
@@ -40,6 +42,7 @@
     "@types/three": "^0.187.0",
     "autoprefixer": "^10.4.21",
     "esbuild": "^0.25.0",
+    "playwright": "^1.65.1",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
     "typescript": "^7.0.2",

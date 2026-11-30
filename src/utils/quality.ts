@@ -64,17 +64,6 @@ export function detectDevicePerformance(): DevicePerformanceReport {
     isSoftwareGl = false;
   }
 
-  if (prefersReducedMotion) {
-    return {
-      recommendedTier: 'lite',
-      isSoftwareGl,
-      prefersReducedMotion,
-      deviceMemoryGb,
-      hardwareConcurrency,
-      rendererString,
-    };
-  }
-
   if (isSoftwareGl || deviceMemoryGb <= 2 || hardwareConcurrency <= 2) {
     return {
       recommendedTier: 'balanced',

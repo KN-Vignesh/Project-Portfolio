@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { SITE_CONTENT } from '../content/content';
 import { useGarageStore } from '../store/useGarageStore';
 import { garageAudio } from '../utils/audio';
@@ -7,17 +7,35 @@ export const ResumeOverlay: React.FC = () => {
   const resumeOpen = useGarageStore((s) => s.resumeOpen);
   const setResumeOpen = useGarageStore((s) => s.setResumeOpen);
   const openCaseStudy = useGarageStore((s) => s.openCaseStudy);
+  const overlayRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!resumeOpen) return;
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const items = () => Array.from(overlayRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled), a[href]') ?? []);
+    items()[0]?.focus();
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         garageAudio.playTick();
         setResumeOpen(false);
+      } else if (e.key === 'Tab') {
+        const focusable = items();
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last?.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first?.focus();
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
+    };
   }, [resumeOpen, setResumeOpen]);
 
   if (!resumeOpen) return null;
@@ -26,6 +44,7 @@ export const ResumeOverlay: React.FC = () => {
 
   return (
     <div
+      ref={overlayRef}
       role="dialog"
       aria-modal="true"
       aria-label="Vignesh K N — Engineering Resume & Dossier"
@@ -37,7 +56,7 @@ export const ResumeOverlay: React.FC = () => {
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#B8962E]/35 pb-4 mb-6">
           <div>
             <span className="font-garage-mono text-[11px] text-[#B8962E] block">
-              DIRECT ENGINEERING DOSSIER // ACCESSIBLE RESUME VIEW
+              Experience &amp; background
             </span>
             <h2 className="font-garage-display text-3xl sm:text-5xl text-[#EDE6D8] tracking-wide mt-1">
               {resume.name}{' '}
@@ -171,7 +190,7 @@ export const ResumeOverlay: React.FC = () => {
         {/* All 9 Case Studies Quick Index */}
         <div>
           <h3 className="font-garage-mono text-xs text-[#B8962E] border-b border-[#B8962E]/25 pb-2 mb-4">
-            9 VERIFIED PRODUCTION CASE STUDIES (CLICK TO INSPECT AT WORKSTATION)
+            9 CASE STUDIES (CLICK TO INSPECT AT WORKSTATION)
           </h3>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             {caseStudies.map((cs) => (
