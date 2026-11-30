@@ -1,4 +1,4 @@
-import { ExperienceItem, CertificationItem, AILabNode, StackCategory } from '../types';
+import type { ExperienceItem, CertificationItem, AILabNode, StackCategory } from '../types.ts';
 
 export const PERSONAL_INFO = {
   name: 'VIGNESH KN',

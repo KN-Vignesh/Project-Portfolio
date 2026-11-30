@@ -14,12 +14,8 @@ import { HeroPRPlayground } from './HeroPRPlayground';
 import { SwiftRollLabel } from './ScrollReveal';
 import { NutshellText } from './Nutshell';
 
-const LazyModelVisualizer3D = React.lazy(() =>
-  import('./ModelVisualizer3D').then((m) => ({ default: m.ModelVisualizer3D }))
-);
-const LazyNeuralCore3D = React.lazy(() =>
-  import('./NeuralCore3D').then((m) => ({ default: m.NeuralCore3D }))
-);
+import { ModelVisualizer3D as LazyModelVisualizer3D } from './ModelVisualizer3D';
+import { NeuralCore3D as LazyNeuralCore3D } from './NeuralCore3D';
 
 interface HeroSectionProps {
   onExploreProjects: () => void;

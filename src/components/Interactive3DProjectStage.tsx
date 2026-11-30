@@ -129,14 +129,18 @@ export const Interactive3DProjectStage: React.FC<
       return;
     }
 
-    const hemiLight = new THREE.HemisphereLight(0x6ea8fe, 0x08090b, 0.85);
+    const hemiLight = new THREE.HemisphereLight(0x6ea8fe, 0x08090b, 1.25);
     scene.add(hemiLight);
 
-    const mainLight = new THREE.PointLight(0x7cff6b, 3.8, 60);
+    const dirLight = new THREE.DirectionalLight(0xffffff, 1.6);
+    dirLight.position.set(8, 12, 10);
+    scene.add(dirLight);
+
+    const mainLight = new THREE.PointLight(0x7cff6b, 2.8, 60, 0);
     mainLight.position.set(6, 8, 10);
     scene.add(mainLight);
 
-    const accentLight = new THREE.PointLight(0x6ea8fe, 2.8, 60);
+    const accentLight = new THREE.PointLight(0x6ea8fe, 2.2, 60, 0);
     accentLight.position.set(-8, -6, 8);
     scene.add(accentLight);
 
@@ -502,6 +506,7 @@ export const Interactive3DProjectStage: React.FC<
           camera.aspect = newW / newH;
           camera.updateProjectionMatrix();
           renderer.setSize(newW, newH, false);
+          renderer.render(scene, camera);
         }
       }
     });

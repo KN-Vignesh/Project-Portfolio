@@ -10,6 +10,7 @@ export function getConfig(env: NodeJS.ProcessEnv = process.env): GuardianConfig 
     projectOwner: env.GUARDIAN_PROJECT_OWNER || 'KN-Vignesh',
     projectRepository: env.GUARDIAN_PROJECT_REPOSITORY || 'Projects',
     projectBranch: env.GUARDIAN_PROJECT_BRANCH || 'main',
+    portfolioBaseBranch: env.GUARDIAN_PORTFOLIO_BASE_BRANCH || 'Garage',
     fixturePath: env.GUARDIAN_FIXTURE_PATH || path.join(root, 'guardian/fixtures/project-reference.json'),
     expectedFixturePath: env.GUARDIAN_EXPECTED_FIXTURE_PATH || path.join(root, 'guardian/fixtures/project-reference.expected.json'),
     githubToken: env.GITHUB_TOKEN,
