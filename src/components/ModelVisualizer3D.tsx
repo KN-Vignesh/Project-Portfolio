@@ -111,14 +111,18 @@ export const ModelVisualizer3D: React.FC = () => {
       return;
     }
 
-    const hemiLight = new THREE.HemisphereLight(0x6ea8fe, 0x08090b, 0.85);
+    const hemiLight = new THREE.HemisphereLight(0x6ea8fe, 0x08090b, 1.25);
     scene.add(hemiLight);
 
-    const pointLight = new THREE.PointLight(0x7cff6b, 3.2, 50);
+    const dirLight = new THREE.DirectionalLight(0xffffff, 1.8);
+    dirLight.position.set(6, 10, 12);
+    scene.add(dirLight);
+
+    const pointLight = new THREE.PointLight(0x7cff6b, 2.8, 50, 0);
     pointLight.position.set(5, 5, 8);
     scene.add(pointLight);
 
-    const secondaryLight = new THREE.PointLight(0x6ea8fe, 2.2, 50);
+    const secondaryLight = new THREE.PointLight(0x6ea8fe, 2.0, 50, 0);
     secondaryLight.position.set(-6, -4, 6);
     scene.add(secondaryLight);
 
@@ -235,6 +239,7 @@ export const ModelVisualizer3D: React.FC = () => {
           camera.aspect = newW / newH;
           camera.updateProjectionMatrix();
           renderer.setSize(newW, newH, false);
+          renderer.render(scene, camera);
         }
       }
     });

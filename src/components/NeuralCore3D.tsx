@@ -70,10 +70,14 @@ export const NeuralCore3D: React.FC = () => {
       return;
     }
 
-    const hemiLight = new THREE.HemisphereLight(0x6ea8fe, 0x08090b, 0.85);
+    const hemiLight = new THREE.HemisphereLight(0x6ea8fe, 0x08090b, 1.25);
     scene.add(hemiLight);
 
-    const keyLight = new THREE.PointLight(0x7cff6b, 3.2, 40);
+    const dirLight = new THREE.DirectionalLight(0xffffff, 1.6);
+    dirLight.position.set(5, 8, 10);
+    scene.add(dirLight);
+
+    const keyLight = new THREE.PointLight(0x7cff6b, 2.8, 40, 0);
     keyLight.position.set(5, 5, 7);
     scene.add(keyLight);
 
@@ -217,6 +221,7 @@ export const NeuralCore3D: React.FC = () => {
         camera.aspect = newWidth / newHeight;
         camera.updateProjectionMatrix();
         renderer.setSize(newWidth, newHeight);
+        renderer.render(scene, camera);
       }
     };
 
